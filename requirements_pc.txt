@@ -1,0 +1,13 @@
+# ============================================================================
+# PC-Pipeline Abhängigkeiten (Offline-Vorbereitung & Modell-Export auf Windows)
+# Installation: pip install -r requirements_pc.txt
+# ============================================================================
+torch>=2.1.0
+torchvision>=0.16.0
+onnx>=1.15.0
+onnxruntime>=1.17.0
+requests>=2.31.0
+pillow>=10.0.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+python-dotenv>=1.0.0
