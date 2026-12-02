@@ -10,7 +10,8 @@ The system captures 4 photos at 90° clockwise intervals (0°, 90°, 180°, 270�
 
 ```text
 Final Edge AI/
-├── config.py                         # Central parameters (BBox, 224x224, 512D, paths)
+├── config.yaml                       # Central YAML configuration (paths, BBox, 224x224, 512D, edge)
+├── config.py                         # YAML configuration loader (PyYAML + stdlib fallback)
 ├── .env.example                      # Template for MAPILLARY_ACCESS_TOKEN
 ├── requirements_pc.txt               # PC dependencies (incl. PyTorch, ONNX, Mapillary)
 ├── requirements_edge.txt             # Lightweight edge dependencies (ONLY onnxruntime, opencv, numpy)
@@ -101,7 +102,7 @@ python edge_app/locate.py --camera
 **Only** the lightweight runtime files are transferred to the Arduino UNO Q (neither PyTorch nor the large raw data in `data/` or `pc_pipeline/` are needed):
 
 - `requirements_edge.txt`
-- `config.py` *(optional - `edge_app/locate.py` has identical fallback defaults and also runs completely standalone)*
+- `config.yaml` and `config.py` *(optional - `edge_app/locate.py` has identical fallback defaults and also runs completely standalone)*
 - `edge_app/` including:
   - `edge_app/locate.py`
   - `edge_app/models/cosplace_r18.onnx` *(and optionally `cosplace_r18_int8.onnx`)*
@@ -109,7 +110,7 @@ python edge_app/locate.py --camera
 
 Transfer e.g. via `scp` from the Windows PC:
 ```powershell
-scp -r requirements_edge.txt config.py edge_app user@<ARDUINO_UNO_Q_IP>:~/taipei_geoguessr/
+scp -r requirements_edge.txt config.yaml config.py edge_app user@<ARDUINO_UNO_Q_IP>:~/taipei_geoguessr/
 ```
 
 ### 2. Installation on the Arduino UNO Q

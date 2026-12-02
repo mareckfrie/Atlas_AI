@@ -15,7 +15,8 @@ Offline **Visual Place Recognition** in Taipei: capture 4 photos (~90° apart cl
 ## Architecture (Strict Split)
 
 ```text
-├── config.py                    # Shared parameters (BBox, 224x224, 512-D)
+├── config.yaml                  # Central YAML config (paths, BBox, 224x224, 512-D, edge)
+├── config.py                    # YAML config loader (PyYAML + stdlib fallback)
 ├── pc_pipeline/                 # PC ONLY (PyTorch + Mapillary API)
 │   ├── 1_fetch_mapillary.py     # Fetch 360° panos (auto-tiling < 0.01 sq deg)
 │   ├── 2_slice_panoramas.py     # Equirectangular -> 4x 90° perspective crops

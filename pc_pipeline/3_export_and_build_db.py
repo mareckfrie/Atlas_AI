@@ -361,6 +361,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Exports CosPlace (ResNet-18) to ONNX and builds taipei_db.npz."
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=config.CONFIG_PATH,
+        help=f"Path to YAML configuration file (default: {config.CONFIG_PATH}).",
+    )
+    parser.add_argument(
         "--fixed-batch",
         action="store_true",
         help="Exports the ONNX model with fixed batch size 4 instead of a dynamic batch axis.",
@@ -385,11 +391,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main workflow for Step 3 of the PC pipeline."""
+    config.apply_cli_config_override()
     args = build_arg_parser().parse_args()
 
     print("=" * 72)
     print("Taipei Edge GeoGuessr - Step 3: ONNX Export & Vector Database Build")
     print("=" * 72)
+    print(f"Config file : {config.CONFIG_PATH}")
 
     if not args.skip_export or not config.ONNX_MODEL_FP32_PATH.exists():
         model = load_cosplace_model()

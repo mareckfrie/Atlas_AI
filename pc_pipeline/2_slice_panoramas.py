@@ -28,7 +28,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -125,7 +125,7 @@ def slice_single_panorama(
     pano_bgr: np.ndarray,
     compass_angle_deg: float,
     base_rays: Tuple[np.ndarray, np.ndarray, np.ndarray],
-    headings_deg: Tuple[int, ...] = config.CARDINAL_HEADINGS_DEG,
+    headings_deg: Optional[Tuple[int, ...]] = None,
     pitch_deg: float = 0.0,
 ) -> Dict[int, np.ndarray]:
     """
@@ -136,12 +136,13 @@ def slice_single_panorama(
     the desired world compass heading `target_heading` lies in the panorama at relative angle:
         yaw_deg = (target_heading - compass_angle_deg) mod 360°
     """
+    headings = config.CARDINAL_HEADINGS_DEG if headings_deg is None else headings_deg
     pano_h, pano_w = pano_bgr.shape[:2]
     # 1-pixel cyclic padding left/right ensures seamless bilinear interpolation across the +-180° seam
     padded_pano = np.pad(pano_bgr, ((0, 0), (1, 1), (0, 0)), mode="wrap")
 
     crops: Dict[int, np.ndarray] = {}
-    for target_heading in headings_deg:
+    for target_heading in headings:
         relative_yaw = (float(target_heading) - float(compass_angle_deg)) % 360.0
         crops[target_heading] = equirectangular_to_perspective(
             padded_pano=padded_pano,
@@ -175,6 +176,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Converts 360° panoramas into 4 undistorted 90°-FOV perspective images each."
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=config.CONFIG_PATH,
+        help=f"Path to YAML configuration file (default: {config.CONFIG_PATH}).",
+    )
+    parser.add_argument(
         "--out-size",
         type=int,
         default=config.SLICE_OUTPUT_SIZE,
@@ -202,12 +209,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main workflow to slice all downloaded 360° panoramas."""
+    config.apply_cli_config_override()
     args = build_arg_parser().parse_args()
     records = load_metadata(config.METADATA_PATH)
 
     print("=" * 72)
     print("Taipei Edge GeoGuessr - Step 2: Slice 360° Panoramas into Perspectives")
     print("=" * 72)
+    print(f"Config file           : {config.CONFIG_PATH}")
     print(f"Locations in metadata : {len(records)}")
     print(f"Perspective params    : {args.out_size}x{args.out_size} px | FOV {args.fov}° | Pitch {args.pitch}°")
     print(f"Target directory      : {config.SLICED_DIR}")

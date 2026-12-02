@@ -41,8 +41,8 @@ import numpy as np
 import onnxruntime as ort
 
 # ============================================================================
-# Path & configuration setup (works both with config.py in root and
-# completely standalone if only `edge_app/` is copied onto the UNO Q!)
+# Path & configuration setup (reads `config.yaml` via `config.py` when present,
+# and falls back to standalone defaults if only `edge_app/` is on the UNO Q!)
 # ============================================================================
 EDGE_DIR: Path = Path(__file__).resolve().parent
 PROJECT_ROOT: Path = EDGE_DIR.parent
@@ -51,29 +51,47 @@ if str(PROJECT_ROOT) not in sys.path:
 
 try:
     import config as _cfg  # type: ignore
-
-    IMAGE_SIZE: Tuple[int, int] = _cfg.IMAGE_SIZE
-    EMBEDDING_DIM: int = _cfg.EMBEDDING_DIM
-    IMAGENET_MEAN: Tuple[float, float, float] = _cfg.IMAGENET_MEAN
-    IMAGENET_STD: Tuple[float, float, float] = _cfg.IMAGENET_STD
-    DEFAULT_CAM_INDEX: int = _cfg.DEFAULT_CAMERA_INDEX
-    DEFAULT_CAM_WIDTH: int = _cfg.DEFAULT_CAMERA_WIDTH
-    DEFAULT_CAM_HEIGHT: int = _cfg.DEFAULT_CAMERA_HEIGHT
-    DEFAULT_TOP_K: int = _cfg.TOP_K_RESULTS
 except ImportError:
-    IMAGE_SIZE = (224, 224)
-    EMBEDDING_DIM = 512
-    IMAGENET_MEAN = (0.485, 0.456, 0.406)
-    IMAGENET_STD = (0.229, 0.224, 0.225)
-    DEFAULT_CAM_INDEX = 0
-    DEFAULT_CAM_WIDTH = 1280
-    DEFAULT_CAM_HEIGHT = 720
-    DEFAULT_TOP_K = 3
+    _cfg = None  # type: ignore
 
-# Local paths relative to `edge_app/` so the folder remains 1:1 portable
+IMAGE_SIZE: Tuple[int, int] = (224, 224)
+EMBEDDING_DIM: int = 512
+IMAGENET_MEAN: Tuple[float, float, float] = (0.485, 0.456, 0.406)
+IMAGENET_STD: Tuple[float, float, float] = (0.229, 0.224, 0.225)
+DEFAULT_CAM_INDEX: int = 0
+DEFAULT_CAM_WIDTH: int = 1280
+DEFAULT_CAM_HEIGHT: int = 720
+DEFAULT_TOP_K: int = 3
 DEFAULT_MODEL_FP32: Path = EDGE_DIR / "models" / "cosplace_r18.onnx"
 DEFAULT_MODEL_INT8: Path = EDGE_DIR / "models" / "cosplace_r18_int8.onnx"
 DEFAULT_DB_PATH: Path = EDGE_DIR / "data" / "taipei_db.npz"
+ACTIVE_CONFIG_PATH: Optional[Path] = None
+
+
+def _sync_from_config() -> None:
+    """Synchronizes module-level defaults from the active `config` module."""
+    global IMAGE_SIZE, EMBEDDING_DIM, IMAGENET_MEAN, IMAGENET_STD
+    global DEFAULT_CAM_INDEX, DEFAULT_CAM_WIDTH, DEFAULT_CAM_HEIGHT, DEFAULT_TOP_K
+    global DEFAULT_MODEL_FP32, DEFAULT_MODEL_INT8, DEFAULT_DB_PATH, ACTIVE_CONFIG_PATH
+
+    if _cfg is None:
+        return
+
+    IMAGE_SIZE = _cfg.IMAGE_SIZE
+    EMBEDDING_DIM = _cfg.EMBEDDING_DIM
+    IMAGENET_MEAN = _cfg.IMAGENET_MEAN
+    IMAGENET_STD = _cfg.IMAGENET_STD
+    DEFAULT_CAM_INDEX = _cfg.DEFAULT_CAMERA_INDEX
+    DEFAULT_CAM_WIDTH = _cfg.DEFAULT_CAMERA_WIDTH
+    DEFAULT_CAM_HEIGHT = _cfg.DEFAULT_CAMERA_HEIGHT
+    DEFAULT_TOP_K = _cfg.TOP_K_RESULTS
+    DEFAULT_MODEL_FP32 = _cfg.ONNX_MODEL_FP32_PATH
+    DEFAULT_MODEL_INT8 = _cfg.ONNX_MODEL_INT8_PATH
+    DEFAULT_DB_PATH = _cfg.VECTOR_DB_PATH
+    ACTIVE_CONFIG_PATH = _cfg.CONFIG_PATH
+
+
+_sync_from_config()
 
 SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -364,7 +382,7 @@ def load_vector_database(db_path: Path) -> Dict[str, np.ndarray]:
 def match_rotation_invariant(
     query_embeddings: np.ndarray,
     db_embeddings: np.ndarray,
-    top_k: int = DEFAULT_TOP_K,
+    top_k: Optional[int] = None,
 ) -> List[Dict[str, object]]:
     """
     Rotation-invariant location matching via cosine similarity.
@@ -401,7 +419,8 @@ def match_rotation_invariant(
     best_rot_per_loc = np.argmax(rot_scores, axis=0)  # (N,)
     best_score_per_loc = rot_scores[best_rot_per_loc, np.arange(num_locations)]  # (N,)
 
-    k = min(top_k, num_locations)
+    resolved_top_k = DEFAULT_TOP_K if top_k is None else top_k
+    k = min(resolved_top_k, num_locations)
     top_indices = np.argsort(best_score_per_loc)[::-1][:k]
 
     results: List[Dict[str, object]] = []
@@ -430,6 +449,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     """CLI argument parser for the edge localization app."""
     parser = argparse.ArgumentParser(
         description="Taipei Edge GeoGuessr - Offline localization without PyTorch (ONNX Runtime)."
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=ACTIVE_CONFIG_PATH,
+        help=f"Path to YAML configuration file (default: {ACTIVE_CONFIG_PATH or 'built-in defaults'}).",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -511,6 +536,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main flow for edge localization including latency benchmark."""
+    if _cfg is not None:
+        _cfg.apply_cli_config_override()
+        _sync_from_config()
     args = build_arg_parser().parse_args()
 
     model_path = args.model
@@ -520,6 +548,8 @@ def main() -> None:
     print("=" * 74)
     print("Taipei Edge GeoGuessr - Offline Visual Place Recognition (ONNX Edge App)")
     print("=" * 74)
+    if ACTIVE_CONFIG_PATH is not None:
+        print(f"Config File     : {ACTIVE_CONFIG_PATH}")
     print(f"ONNX Model      : {model_path.name} ({model_path})")
     print(f"Vector Database : {args.db}")
 
@@ -623,4 +653,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-print("hello")

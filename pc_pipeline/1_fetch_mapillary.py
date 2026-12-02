@@ -63,12 +63,14 @@ def parse_bbox(bbox_str: str) -> BBox:
 
 def split_bbox_into_tiles(
     bbox: BBox,
-    max_area_sq_deg: float = config.MAX_TILE_AREA_SQ_DEG,
+    max_area_sq_deg: Optional[float] = None,
 ) -> List[BBox]:
     """
     Automatically splits an arbitrarily large bounding box into uniform tiles
     so each tile is guaranteed to be smaller than `max_area_sq_deg` (< 0.01 sq deg).
     """
+    if max_area_sq_deg is None:
+        max_area_sq_deg = config.MAX_TILE_AREA_SQ_DEG
     if max_area_sq_deg <= 0.0 or max_area_sq_deg >= 0.01:
         raise ValueError(
             f"max_area_sq_deg ({max_area_sq_deg}) must be between 0 and < 0.01 sq degrees."
@@ -326,6 +328,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Downloads 360° panoramas from Taipei via the Mapillary Graph API v4."
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=config.CONFIG_PATH,
+        help=f"Path to YAML configuration file (default: {config.CONFIG_PATH}).",
+    )
+    parser.add_argument(
         "--bbox",
         type=str,
         default=config.DEFAULT_BBOX_STR,
@@ -379,6 +387,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main workflow to fetch, filter, and save Mapillary 360° panoramas."""
+    config.apply_cli_config_override()
     args = build_arg_parser().parse_args()
     token = load_access_token(args.token)
 
@@ -388,6 +397,7 @@ def main() -> None:
     print("=" * 72)
     print("Taipei Edge GeoGuessr - Step 1: Fetch Mapillary 360° Panoramas")
     print("=" * 72)
+    print(f"Config File         : {config.CONFIG_PATH}")
     print(f"Target Bounding Box : {bbox}")
     print(f"Number of Tiles     : {len(tiles)} (max. {args.max_tile_area} sq deg/tile)")
     if args.min_distance_m > 0:
