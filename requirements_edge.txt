@@ -1,9 +1,9 @@
 # ============================================================================
-# Edge-App Abhängigkeiten (Qualcomm Arduino UNO Q / Debian Linux)
-# STRIKT OHNE PyTorch – ausschließlich leichtgewichtige Laufzeitbibliotheken!
+# Edge App Dependencies (Qualcomm Arduino UNO Q / Debian Linux)
+# STRICTLY WITHOUT PyTorch - lightweight runtime libraries only!
 # Installation: pip install -r requirements_edge.txt
-# (Hinweis: Auf reinem Headless-Linux ohne Desktop kann alternativ auch
-#  opencv-python-headless statt opencv-python verwendet werden.)
+# (Note: On pure headless Linux without a desktop, opencv-python-headless
+#  can alternatively be used instead of opencv-python.)
 # ============================================================================
 onnxruntime>=1.17.0
 opencv-python>=4.8.0

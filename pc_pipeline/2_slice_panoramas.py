@@ -1,22 +1,22 @@
 """
-Schritt 2 (PC-Pipeline): Equirectangular-360°-Panoramen in 4 Perspektiv-Bilder umwandeln.
+Step 2 (PC Pipeline): Convert equirectangular 360° panoramas into 4 perspective images.
 
-Funktionsweise:
-- Liest `data/metadata.json` und die zugehörigen 360°-Panoramen aus `data/raw_panos/`.
-- Projiziert jedes Kugelpanorama mathematisch exakt mittels Lochkameramodell (`numpy` + `cv2.remap`)
-  in 4 unverzerrte Perspektiv-Ansichten (90° horizontales & vertikales FOV) für die wahren
-  Himmelsrichtungen:
-    *   0° (Nord)
-    *  90° (Ost)
-    * 180° (Süd)
+How it works:
+- Reads `data/metadata.json` and the corresponding 360° panoramas from `data/raw_panos/`.
+- Mathematically projects each spherical panorama using a pinhole camera model
+  (`numpy` + `cv2.remap`) into 4 undistorted perspective views (90° horizontal &
+  vertical FOV) for the true cardinal directions:
+    *   0° (North)
+    *  90° (East)
+    * 180° (South)
     * 270° (West)
-- Berücksichtigt dabei den Mapillary `compass_angle` (Ausrichtung der Panoramamitte relativ
-  zu geographisch Nord im Uhrzeigersinn).
-- Speichert die 4 Bilder pro Standort in `data/sliced/<pano_id>/000.jpg`, `090.jpg`, `180.jpg`, `270.jpg`.
-  Dadurch kann jeder Unterordner später auch direkt per `locate.py --test-dir data/sliced/<pano_id>`
-  getestet werden!
+- Accounts for the Mapillary `compass_angle` (orientation of the panorama center
+  clockwise relative to geographic North).
+- Saves the 4 images per location in `data/sliced/<pano_id>/000.jpg`, `090.jpg`,
+  `180.jpg`, `270.jpg`. This allows each subfolder to be tested directly later via
+  `locate.py --test-dir data/sliced/<pano_id>`!
 
-Aufrufbeispiel:
+Usage example:
     python pc_pipeline/2_slice_panoramas.py
 """
 
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Tuple
 import cv2
 import numpy as np
 
-# Projekt-Hauptverzeichnis zum Modulpfad hinzufügen
+# Add project root to module path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -43,17 +43,17 @@ import config  # noqa: E402
 
 def precompute_camera_rays(out_size: int, fov_deg: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Erzeugt die normierten 3D-Sehstrahlen einer quadratischen Lochkamera im Kamerakoordinatensystem:
-      +Z = Blickrichtung nach vorn (optische Achse)
-      +X = nach rechts im Bild
-      +Y = nach oben im Bild
+    Generates normalized 3D viewing rays of a square pinhole camera in camera coordinates:
+      +Z = forward viewing direction (optical axis)
+      +X = right in image
+      +Y = up in image
     """
     fov_rad = math.radians(fov_deg)
     focal_length = (0.5 * out_size) / math.tan(0.5 * fov_rad)
 
-    # Pixelmittelpunkte von -(out_size/2 - 0.5) bis +(out_size/2 - 0.5)
+    # Pixel centers from -(out_size/2 - 0.5) to +(out_size/2 - 0.5)
     coords = np.arange(out_size, dtype=np.float32) + 0.5 - (0.5 * out_size)
-    xx, yy = np.meshgrid(coords, -coords)  # yy positiv am oberen Bildrand (y_px = 0)
+    xx, yy = np.meshgrid(coords, -coords)  # yy positive at top edge (y_px = 0)
     zz = np.full_like(xx, focal_length, dtype=np.float32)
 
     norm = np.sqrt(xx * xx + yy * yy + zz * zz)
@@ -69,20 +69,20 @@ def equirectangular_to_perspective(
     pitch_deg: float = 0.0,
 ) -> np.ndarray:
     """
-    Projiziert einen Ausschnitt aus einem horizontal zyklisch gepaddeten Equirectangular-Panorama
-    in ein unverzerrtes Perspektivbild mittels `cv2.remap`.
+    Projects a crop from a horizontally wrap-padded equirectangular panorama
+    into an undistorted perspective image using `cv2.remap`.
 
-    Parameter:
-        padded_pano : Equirectangular-Bild mit je 1 Pixel Wrap-Padding links & rechts (Form: H x (W+2) x 3).
-        pano_w      : Originalbreite W des Panoramas.
-        pano_h      : Originalhöhe H des Panoramas.
-        base_rays   : Vorberechnete Einheitsstrahlen (rx, ry, rz) der Lochkamera.
-        yaw_deg     : Relativer Gierwinkel im Panorama im Uhrzeigersinn (0° = Bildmitte, +90° = rechts).
-        pitch_deg   : Optionaler Neigungswinkel nach oben/unten (Standard: 0° Horizont).
+    Parameters:
+        padded_pano : Equirectangular image with 1-pixel wrap padding on left & right (shape: H x (W+2) x 3).
+        pano_w      : Original width W of the panorama.
+        pano_h      : Original height H of the panorama.
+        base_rays   : Precomputed unit rays (rx, ry, rz) of the pinhole camera.
+        yaw_deg     : Relative clockwise yaw angle in the panorama (0° = center, +90° = right).
+        pitch_deg   : Optional pitch angle up/down (default: 0° horizon).
     """
     rx, ry, rz = base_rays
 
-    # Optionaler Pitch (Rotation um die X-Achse: positiv = Blick nach oben)
+    # Optional pitch (rotation around the X-axis: positive = looking up)
     if abs(pitch_deg) > 1e-6:
         pitch_rad = math.radians(pitch_deg)
         cp, sp = math.cos(pitch_rad), math.sin(pitch_rad)
@@ -92,22 +92,22 @@ def equirectangular_to_perspective(
     else:
         rx_p, ry_p, rz_p = rx, ry, rz
 
-    # Yaw-Rotation im Uhrzeigersinn um die vertikale Y-Achse (von +Z Richtung +X)
+    # Clockwise yaw rotation around the vertical Y-axis (from +Z toward +X)
     yaw_rad = math.radians(yaw_deg)
     cy, sy = math.cos(yaw_rad), math.sin(yaw_rad)
     wx = rx_p * cy + rz_p * sy
     wy = ry_p
     wz = -rx_p * sy + rz_p * cy
 
-    # Kugelkoordinaten: Azimut lon_rad in [-pi, +pi], Elevation lat_rad in [-pi/2, +pi/2]
+    # Spherical coordinates: azimuth lon_rad in [-pi, +pi], elevation lat_rad in [-pi/2, +pi/2]
     lon_rad = np.arctan2(wx, wz)
     lat_rad = np.arcsin(np.clip(wy, -1.0, 1.0))
 
-    # Abbildung auf Equirectangular-Pixelkoordinaten:
-    # Horizontal: lon_rad = 0 liegt in der Bildmitte (u = W/2 - 0.5)
-    # Vertikal  : lat_rad = +pi/2 liegt am oberen Rand (v = 0), -pi/2 unten (v = H - 1)
+    # Map to equirectangular pixel coordinates:
+    # Horizontal: lon_rad = 0 is at the image center (u = W/2 - 0.5)
+    # Vertical  : lat_rad = +pi/2 is at the top edge (v = 0), -pi/2 at the bottom (v = H - 1)
     map_x = ((lon_rad / (2.0 * math.pi)) + 0.5) * pano_w - 0.5
-    map_x = np.mod(map_x, float(pano_w)).astype(np.float32) + 1.0  # +1 wegen 1px Wrap-Padding links
+    map_x = np.mod(map_x, float(pano_w)).astype(np.float32) + 1.0  # +1 for 1px left wrap padding
 
     map_y = (0.5 - (lat_rad / math.pi)) * pano_h - 0.5
     map_y = np.clip(map_y, 0.0, float(pano_h - 1)).astype(np.float32)
@@ -129,16 +129,15 @@ def slice_single_panorama(
     pitch_deg: float = 0.0,
 ) -> Dict[int, np.ndarray]:
     """
-    Schneidet für ein 360°-Panorama alle 4 Himmelsrichtungen (0°, 90°, 180°, 270°)
-    als unverzerrte Perspektivbilder aus.
+    Crops all 4 cardinal directions (0°, 90°, 180°, 270°) from a 360° panorama
+    as undistorted perspective images.
 
-    Da die Mitte des Mapillary-Panoramas in Richtung `compass_angle_deg` (relativ zu Nord)
-    zeigt, liegt die gewünschte Welt-Himmelsrichtung `target_heading` im Panorama beim
-    relativen Winkel:
+    Since the center of the Mapillary panorama faces `compass_angle_deg` (relative to North),
+    the desired world compass heading `target_heading` lies in the panorama at relative angle:
         yaw_deg = (target_heading - compass_angle_deg) mod 360°
     """
     pano_h, pano_w = pano_bgr.shape[:2]
-    # 1-Pixel zyklisches Padding links/rechts sorgt für nahtlose bilineare Interpolation an der +-180°-Kante
+    # 1-pixel cyclic padding left/right ensures seamless bilinear interpolation across the +-180° seam
     padded_pano = np.pad(pano_bgr, ((0, 0), (1, 1), (0, 0)), mode="wrap")
 
     crops: Dict[int, np.ndarray] = {}
@@ -156,66 +155,66 @@ def slice_single_panorama(
 
 
 def load_metadata(metadata_path: Path) -> List[Dict[str, Any]]:
-    """Lädt die Panorama-Einträge aus `data/metadata.json`."""
+    """Loads panorama entries from `data/metadata.json`."""
     if not metadata_path.exists():
         raise FileNotFoundError(
-            f"Metadatendatei nicht gefunden: {metadata_path}\n"
-            "Bitte führe zuerst `python pc_pipeline/1_fetch_mapillary.py` aus."
+            f"Metadata file not found: {metadata_path}\n"
+            "Please run `python pc_pipeline/1_fetch_mapillary.py` first."
         )
     data = json.loads(metadata_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         return list(data.get("images", []))
     if isinstance(data, list):
         return data
-    raise ValueError(f"Unerwartetes JSON-Format in {metadata_path}")
+    raise ValueError(f"Unexpected JSON format in {metadata_path}")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    """CLI-Argumente für das Panorama-Slicing."""
+    """CLI arguments for panorama slicing."""
     parser = argparse.ArgumentParser(
-        description="Wandelt 360°-Panoramen in jeweils 4 unverzerrte 90°-FOV Perspektivbilder um."
+        description="Converts 360° panoramas into 4 undistorted 90°-FOV perspective images each."
     )
     parser.add_argument(
         "--out-size",
         type=int,
         default=config.SLICE_OUTPUT_SIZE,
-        help=f"Kantenlänge der quadratischen Ausgabebilder in Pixeln (Standard: {config.SLICE_OUTPUT_SIZE}).",
+        help=f"Side length of square output images in pixels (default: {config.SLICE_OUTPUT_SIZE}).",
     )
     parser.add_argument(
         "--fov",
         type=float,
         default=config.PERSPECTIVE_FOV_DEG,
-        help=f"Horizontales/vertikales Sichtfeld in Grad (Standard: {config.PERSPECTIVE_FOV_DEG}).",
+        help=f"Horizontal/vertical field of view in degrees (default: {config.PERSPECTIVE_FOV_DEG}).",
     )
     parser.add_argument(
         "--pitch",
         type=float,
         default=0.0,
-        help="Optionaler Kameraneigungswinkel in Grad (z. B. +5 für leichten Blick nach oben).",
+        help="Optional camera pitch angle in degrees (e.g. +5 for looking slightly upward).",
     )
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Vorhandene Perspektiv-Crops in data/sliced/ überschreiben.",
+        help="Overwrite existing perspective crops in data/sliced/.",
     )
     return parser
 
 
 def main() -> None:
-    """Hauptablauf zum Slicen aller heruntergeladenen 360°-Panoramen."""
+    """Main workflow to slice all downloaded 360° panoramas."""
     args = build_arg_parser().parse_args()
     records = load_metadata(config.METADATA_PATH)
 
     print("=" * 72)
-    print("Taipei Edge GeoGuessr – Schritt 2: 360°-Panoramen in Perspektiven slicen")
+    print("Taipei Edge GeoGuessr - Step 2: Slice 360° Panoramas into Perspectives")
     print("=" * 72)
-    print(f"Anzahl Standorte in Metadaten : {len(records)}")
-    print(f"Perspektiv-Parameter          : {args.out_size}x{args.out_size} px | FOV {args.fov}° | Pitch {args.pitch}°")
-    print(f"Zielverzeichnis               : {config.SLICED_DIR}")
+    print(f"Locations in metadata : {len(records)}")
+    print(f"Perspective params    : {args.out_size}x{args.out_size} px | FOV {args.fov}° | Pitch {args.pitch}°")
+    print(f"Target directory      : {config.SLICED_DIR}")
     print("-" * 72)
 
     if not records:
-        print("[Hinweis] Keine Einträge in metadata.json vorhanden.")
+        print("[Info] No entries present in metadata.json.")
         return
 
     config.SLICED_DIR.mkdir(parents=True, exist_ok=True)
@@ -233,7 +232,7 @@ def main() -> None:
         pano_path = (PROJECT_ROOT / rel_path) if rel_path else (config.RAW_PANOS_DIR / f"{pano_id}.jpg")
 
         if not pano_path.exists():
-            print(f"  [{idx}/{len(records)}] [Warnung] Rohbild fehlt: {pano_path}")
+            print(f"  [{idx}/{len(records)}] [Warning] Raw image missing: {pano_path}")
             continue
 
         loc_out_dir = config.SLICED_DIR / pano_id
@@ -242,11 +241,11 @@ def main() -> None:
             skipped_count += 1
             continue
 
-        # Robustes Laden auch bei Nicht-ASCII-Pfaden unter Windows via np.fromfile + cv2.imdecode
+        # Robust loading even with non-ASCII paths on Windows via np.fromfile + cv2.imdecode
         raw_bytes = np.fromfile(str(pano_path), dtype=np.uint8)
         pano_bgr = cv2.imdecode(raw_bytes, cv2.IMREAD_COLOR)
         if pano_bgr is None:
-            print(f"  [{idx}/{len(records)}] [Warnung] Konnte Bild nicht dekodieren: {pano_path}")
+            print(f"  [{idx}/{len(records)}] [Warning] Could not decode image: {pano_path}")
             continue
 
         crops = slice_single_panorama(
@@ -267,15 +266,15 @@ def main() -> None:
         processed_count += 1
         if processed_count % 10 == 0 or idx == len(records):
             print(
-                f"  [{idx}/{len(records)}] Verarbeitet: {pano_id} "
-                f"(Kompass {compass_angle:5.1f}° -> 000/090/180/270.jpg)"
+                f"  [{idx}/{len(records)}] Processed: {pano_id} "
+                f"(Compass {compass_angle:5.1f}° -> 000/090/180/270.jpg)"
             )
 
     elapsed_s = time.perf_counter() - t_start
     print("-" * 72)
     print(
-        f"Fertig in {elapsed_s:.2f}s! Neu geslict: {processed_count} Standorte | "
-        f"Bereits vorhanden: {skipped_count} Standorte."
+        f"Done in {elapsed_s:.2f}s! Newly sliced: {processed_count} locations | "
+        f"Already present: {skipped_count} locations."
     )
     print("=" * 72)
 

@@ -1,19 +1,19 @@
 """
-Schritt 3 (PC-Pipeline): CosPlace-Modell nach ONNX exportieren & Vektordatenbank bauen.
+Step 3 (PC Pipeline): Export CosPlace model to ONNX & build vector database.
 
-Aufgaben dieses Skripts:
-1. Lädt das vortrainierte Visual-Place-Recognition-Modell **CosPlace** (`ResNet18`, `fc_output_dim=512`)
-   über `torch.hub.load("gmberton/cosplace", "get_trained_model", ...)`.
-2. Exportiert das Modell nach `edge_app/models/cosplace_r18.onnx` (wahlweise dynamische Batch-Achse
-   oder feste Batch-Größe 4) und prüft die numerische Übereinstimmung mit `onnxruntime`.
-3. Erzeugt zusätzlich optional eine dynamisch INT8-quantisierte Modellvariante
-   `edge_app/models/cosplace_r18_int8.onnx` über `onnxruntime.quantization` (inkl. Laufzeittest
-   auf dem CPUExecutionProvider, damit das Modell auf x86 und ARM64 garantiert ausführbar ist).
-4. Berechnet für alle geslicten Referenzstandorte in `data/sliced/` die jeweils 4 L2-normalisierten
-   Embeddings (0°, 90°, 180°, 270°) und speichert die kompakte Offline-Vektordatenbank als
+Tasks of this script:
+1. Loads the pretrained Visual Place Recognition model **CosPlace** (`ResNet18`, `fc_output_dim=512`)
+   via `torch.hub.load("gmberton/cosplace", "get_trained_model", ...)`.
+2. Exports the model to `edge_app/models/cosplace_r18.onnx` (either dynamic batch axis
+   or fixed batch size 4) and verifies numerical consistency with `onnxruntime`.
+3. Optionally generates a dynamically INT8-quantized model variant
+   `edge_app/models/cosplace_r18_int8.onnx` via `onnxruntime.quantization` (including a
+   runtime test on CPUExecutionProvider so the model is guaranteed to run on x86 and ARM64).
+4. Computes the 4 L2-normalized embeddings (0°, 90°, 180°, 270°) for all sliced reference
+   locations in `data/sliced/` and saves the compact offline vector database as
    `edge_app/data/taipei_db.npz` (`embeddings` in `float16`, `lats`, `lons`, `ids`).
 
-Aufrufbeispiel:
+Usage examples:
     python pc_pipeline/3_export_and_build_db.py
     python pc_pipeline/3_export_and_build_db.py --fixed-batch
     python pc_pipeline/3_export_and_build_db.py --export-only
@@ -35,7 +35,7 @@ import onnx
 import onnxruntime as ort
 import torch
 
-# Projekt-Hauptverzeichnis zum Modulpfad hinzufügen
+# Add project root to module path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -45,10 +45,11 @@ import config  # noqa: E402
 
 def patch_gem_for_onnx(model: torch.nn.Module) -> torch.nn.Module:
     """
-    Ersetzt in-memory das dynamische `F.avg_pool2d(..., (x.size(-2), x.size(-1)))` im
-    CosPlace-GeM-Layer durch mathematisch identisches `torch.mean(..., dim=(-2, -1), keepdim=True)`.
-    Dadurch exportiert der ONNX-Tracer einen statischen `ReduceMean`-Knoten statt einer
-    dynamischen Kernel-Größe (`SymbolicValueError`).
+    Replaces the dynamic `F.avg_pool2d(..., (x.size(-2), x.size(-1)))` in the
+    CosPlace GeM layer in-memory with mathematically identical
+    `torch.mean(..., dim=(-2, -1), keepdim=True)`.
+    This makes the ONNX tracer export a static `ReduceMean` node instead of a
+    dynamic kernel size (`SymbolicValueError`).
     """
     import types
 
@@ -66,14 +67,14 @@ def patch_gem_for_onnx(model: torch.nn.Module) -> torch.nn.Module:
             patched += 1
 
     if patched > 0:
-        print(f"  -> {patched} GeM-Layer für statischen ONNX-Export (ReduceMean) angepasst.")
+        print(f"  -> Patched {patched} GeM layer(s) for static ONNX export (ReduceMean).")
     return model
 
 
 def load_cosplace_model() -> torch.nn.Module:
-    """Lädt das vortrainierte CosPlace-Modell (ResNet-18 Backbone, 512D) im Eval-Modus."""
+    """Loads the pretrained CosPlace model (ResNet-18 backbone, 512D) in eval mode."""
     print(
-        f"Lade vortrainiertes CosPlace-Modell ({config.COSPLACE_BACKBONE}, "
+        f"Loading pretrained CosPlace model ({config.COSPLACE_BACKBONE}, "
         f"dim={config.EMBEDDING_DIM}) via torch.hub ..."
     )
     model = torch.hub.load(
@@ -93,8 +94,8 @@ def export_to_onnx(
     fixed_batch: bool = False,
 ) -> None:
     """
-    Exportiert das PyTorch-Modell als selbstenthaltene `.onnx`-Datei (Batch-Größe 4)
-    und validiert den Graphen per `onnx.checker` sowie `onnxruntime`.
+    Exports the PyTorch model as a self-contained `.onnx` file (batch size 4)
+    and validates the graph via `onnx.checker` and `onnxruntime`.
     """
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     dummy_input = torch.randn(
@@ -114,14 +115,14 @@ def export_to_onnx(
             "embedding": {0: "batch_size"},
         }
 
-    # Kompatibilität für PyTorch >= 2.6: Klassischer Exporter erzeugt eine einzelne .onnx-Datei
-    # ohne externe .onnx.data-Abhängigkeiten und benötigt kein separates onnxscript-Paket.
+    # Compatibility for PyTorch >= 2.6: classic exporter creates a single .onnx file
+    # without external .onnx.data dependencies and needs no separate onnxscript package.
     sig_params = inspect.signature(torch.onnx.export).parameters
     if "dynamo" in sig_params:
         export_kwargs["dynamo"] = False
 
-    mode_label = "feste Batch-Größe 4" if fixed_batch else "dynamische Batch-Größe (getraced mit B=4)"
-    print(f"Exportiere FP32-ONNX-Modell ({mode_label}) -> {onnx_path} ...")
+    mode_label = "fixed batch size 4" if fixed_batch else "dynamic batch size (traced with B=4)"
+    print(f"Exporting FP32 ONNX model ({mode_label}) -> {onnx_path} ...")
 
     with torch.no_grad():
         torch.onnx.export(model, dummy_input, str(onnx_path), **export_kwargs)
@@ -129,35 +130,35 @@ def export_to_onnx(
     onnx_model = onnx.load(str(onnx_path))
     onnx.checker.check_model(onnx_model)
 
-    # Numerischer Konsistenz-Check: PyTorch vs. ONNX Runtime
+    # Numerical consistency check: PyTorch vs. ONNX Runtime
     with torch.no_grad():
         pt_out = model(dummy_input).cpu().numpy()
 
     ort_sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     ort_out = ort_sess.run(["embedding"], {"input": dummy_input.numpy()})[0]
 
-    # Kosinus-Ähnlichkeit zwischen PyTorch- und ONNX-Ausgabe prüfen
+    # Verify cosine similarity between PyTorch and ONNX outputs
     pt_norm = pt_out / np.clip(np.linalg.norm(pt_out, axis=1, keepdims=True), 1e-12, None)
     ort_norm = ort_out / np.clip(np.linalg.norm(ort_out, axis=1, keepdims=True), 1e-12, None)
     mean_cos = float(np.mean(np.sum(pt_norm * ort_norm, axis=1)))
     size_mb = onnx_path.stat().st_size / (1024.0 * 1024.0)
 
     print(
-        f"  -> FP32-Export erfolgreich ({size_mb:.2f} MB | "
-        f"PyTorch<->ONNX Cosine-Sim: {mean_cos:.6f})"
+        f"  -> FP32 export successful ({size_mb:.2f} MB | "
+        f"PyTorch<->ONNX Cosine Sim: {mean_cos:.6f})"
     )
 
 
 def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
     """
-    Erzeugt eine dynamisch INT8-quantisierte Version des ONNX-Modells über
-    `onnxruntime.quantization` und prüft sofort die Ausführbarkeit auf dem CPUExecutionProvider.
+    Creates a dynamically INT8-quantized version of the ONNX model via
+    `onnxruntime.quantization` and immediately verifies execution on CPUExecutionProvider.
 
-    Hintergrund für CNNs (ResNet-18):
-    Manche CPU-Builds von `onnxruntime` unterstützen `ConvInteger` bei dynamischer Quantisierung
-    nicht nativ. Falls der Laufzeittest mit allen Operatoren fehlschlägt, wird automatisch auf
-    die voll CPU-kompatible dynamische Quantisierung der Linearschichten (`MatMul`, `Gemm`)
-    zurückgefallen, sodass `cosplace_r18_int8.onnx` auf Windows & Debian ARM64 garantiert läuft.
+    Background for CNNs (ResNet-18):
+    Some CPU builds of `onnxruntime` do not natively support `ConvInteger` under dynamic
+    quantization. If the runtime test with all operators fails, it automatically falls back
+    to fully CPU-compatible dynamic quantization of linear layers (`MatMul`, `Gemm`),
+    ensuring `cosplace_r18_int8.onnx` is guaranteed to run on Windows & Debian ARM64.
     """
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
@@ -165,7 +166,7 @@ def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
     prep_path = int8_onnx_path.with_name("cosplace_r18_prep_tmp.onnx")
     source_for_quant = fp32_onnx_path
 
-    # Optionale Shape-Inferenz / Vorverarbeitung für sauberere Quantisierung
+    # Optional shape inference / preprocessing for cleaner quantization
     try:
         from onnxruntime.quantization.shape_inference import quant_pre_process
 
@@ -182,9 +183,9 @@ def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
     fp32_sess = ort.InferenceSession(str(fp32_onnx_path), providers=["CPUExecutionProvider"])
     fp32_out = fp32_sess.run(["embedding"], {"input": dummy_np})[0]
 
-    print(f"Erzeuge dynamisch INT8-quantisiertes Modell -> {int8_onnx_path} ...")
+    print(f"Creating dynamically INT8-quantized model -> {int8_onnx_path} ...")
     try:
-        # 1. Versuch: Vollständige dynamische Quantisierung mit QUInt8-Gewichten
+        # 1st attempt: full dynamic quantization with QUInt8 weights
         quantize_dynamic(
             model_input=str(source_for_quant),
             model_output=str(int8_onnx_path),
@@ -192,9 +193,9 @@ def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
         )
         test_sess = ort.InferenceSession(str(int8_onnx_path), providers=["CPUExecutionProvider"])
         int8_out = test_sess.run(["embedding"], {"input": dummy_np})[0]
-        quant_note = "alle quantisierbaren Operatoren"
+        quant_note = "all quantizable operators"
     except Exception:
-        # 2. Sicherer Fallback: Dynamische INT8-Quantisierung auf MatMul/Gemm (100% CPU-kompatibel)
+        # 2nd safe fallback: dynamic INT8 quantization on MatMul/Gemm (100% CPU compatible)
         quantize_dynamic(
             model_input=str(source_for_quant),
             model_output=str(int8_onnx_path),
@@ -203,7 +204,7 @@ def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
         )
         test_sess = ort.InferenceSession(str(int8_onnx_path), providers=["CPUExecutionProvider"])
         int8_out = test_sess.run(["embedding"], {"input": dummy_np})[0]
-        quant_note = "MatMul/Gemm (CPU-Fallback wegen fehlendem ConvInteger-Kernel)"
+        quant_note = "MatMul/Gemm (CPU fallback due to missing ConvInteger kernel)"
     finally:
         if prep_path.exists():
             prep_path.unlink()
@@ -214,18 +215,18 @@ def export_dynamic_int8(fp32_onnx_path: Path, int8_onnx_path: Path) -> None:
     size_mb = int8_onnx_path.stat().st_size / (1024.0 * 1024.0)
 
     print(
-        f"  -> INT8-Export erfolgreich ({size_mb:.2f} MB | Modus: {quant_note} | "
-        f"FP32<->INT8 Cosine-Sim: {cos_sim:.6f})"
+        f"  -> INT8 export successful ({size_mb:.2f} MB | Mode: {quant_note} | "
+        f"FP32<->INT8 Cosine Sim: {cos_sim:.6f})"
     )
 
 
 def preprocess_bgr_image(img_bgr: np.ndarray) -> np.ndarray:
     """
-    Identisches Preprocessing wie in `edge_app/locate.py`:
-    1. Quadratischer Center-Crop (falls nicht bereits 1:1)
-    2. Resize auf 224x224
-    3. BGR -> RGB & Skalierung auf [0, 1]
-    4. ImageNet-Normalisierung & Umformung nach CHW (3, 224, 224) in float32
+    Identical preprocessing as in `edge_app/locate.py`:
+    1. Square center crop (if not already 1:1)
+    2. Resize to 224x224
+    3. BGR -> RGB & scale to [0, 1]
+    4. ImageNet normalization & transpose to CHW (3, 224, 224) in float32
     """
     h, w = img_bgr.shape[:2]
     if h != w:
@@ -245,7 +246,7 @@ def preprocess_bgr_image(img_bgr: np.ndarray) -> np.ndarray:
 
 
 def l2_normalize(vectors: np.ndarray) -> np.ndarray:
-    """L2-normalisiert Zeilenvektoren entlang der letzten Achse."""
+    """L2-normalizes row vectors along the last axis."""
     norms = np.linalg.norm(vectors, axis=-1, keepdims=True)
     return vectors / np.clip(norms, 1e-12, None)
 
@@ -257,14 +258,14 @@ def build_reference_database(
     db_out_path: Path,
 ) -> None:
     """
-    Berechnet für alle Referenzstandorte mit vollständigen 4 Perspektiv-Crops die
-    L2-normalisierten Embeddings und speichert sie als kompakte `float16`-`.npz`-Datei.
+    Computes L2-normalized embeddings for all reference locations with complete
+    4 perspective crops and saves them as a compact `float16` `.npz` file.
     """
     if not metadata_path.exists():
         print(
-            f"\n[Hinweis] {metadata_path} nicht gefunden – überspringe Datenbank-Aufbau.\n"
-            "Führe zuerst Schritt 1 (`1_fetch_mapillary.py`) und Schritt 2 (`2_slice_panoramas.py`) "
-            "aus und starte dieses Skript danach erneut."
+            f"\n[Info] {metadata_path} not found - skipping database build.\n"
+            "Run Step 1 (`1_fetch_mapillary.py`) and Step 2 (`2_slice_panoramas.py`) "
+            "first and then re-run this script."
         )
         return
 
@@ -273,7 +274,7 @@ def build_reference_database(
         raw_meta.get("images", []) if isinstance(raw_meta, dict) else raw_meta
     )
     if not records:
-        print("\n[Hinweis] Keine Standorte in metadata.json enthalten – überspringe DB-Aufbau.")
+        print("\n[Info] No locations found in metadata.json - skipping DB build.")
         return
 
     ort_sess = ort.InferenceSession(str(onnx_model_path), providers=["CPUExecutionProvider"])
@@ -285,7 +286,7 @@ def build_reference_database(
     all_lons: List[float] = []
     all_ids: List[str] = []
 
-    print(f"\nBerechne Referenz-Embeddings für {len(records)} Standorte ...")
+    print(f"\nComputing reference embeddings for {len(records)} locations ...")
     t_start = time.perf_counter()
 
     for idx, rec in enumerate(records, start=1):
@@ -307,7 +308,7 @@ def build_reference_database(
             batch_tensors.append(preprocess_bgr_image(img_bgr))
 
         if not decode_ok or len(batch_tensors) != 4:
-            print(f"  [Warnung] Überspringe {pano_id}: unvollständige/defekte Slice-Bilder.")
+            print(f"  [Warning] Skipping {pano_id}: incomplete/corrupted slice images.")
             continue
 
         batch_input = np.ascontiguousarray(np.stack(batch_tensors, axis=0), dtype=np.float32)
@@ -320,12 +321,12 @@ def build_reference_database(
         all_ids.append(pano_id)
 
         if len(all_ids) % 20 == 0 or idx == len(records):
-            print(f"  [{idx}/{len(records)}] Codiert: {len(all_ids)} gültige Standorte")
+            print(f"  [{idx}/{len(records)}] Encoded: {len(all_ids)} valid locations")
 
     if not all_embeddings:
         print(
-            "[Warnung] Keine geslicten 4er-Sets in `data/sliced/` gefunden! "
-            "Bitte führe zuerst `python pc_pipeline/2_slice_panoramas.py` aus."
+            "[Warning] No sliced 4-view sets found in `data/sliced/`! "
+            "Please run `python pc_pipeline/2_slice_panoramas.py` first."
         )
         return
 
@@ -348,46 +349,46 @@ def build_reference_database(
     elapsed_s = time.perf_counter() - t_start
     db_size_kb = db_out_path.stat().st_size / 1024.0
     print("-" * 72)
-    print(f"Vektordatenbank erfolgreich gespeichert : {db_out_path}")
-    print(f"Anzahl Referenzstandorte                : {len(all_ids)}")
-    print(f"Embeddings-Tensor                       : {embeddings_arr.shape} ({embeddings_arr.dtype})")
-    print(f"Dateigröße                              : {db_size_kb:.1f} KB (in {elapsed_s:.2f}s berechnet)")
+    print(f"Vector database saved successfully : {db_out_path}")
+    print(f"Number of reference locations      : {len(all_ids)}")
+    print(f"Embeddings tensor                  : {embeddings_arr.shape} ({embeddings_arr.dtype})")
+    print(f"File size                          : {db_size_kb:.1f} KB (computed in {elapsed_s:.2f}s)")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    """CLI-Argumente für ONNX-Export und Aufbau der Vektordatenbank."""
+    """CLI arguments for ONNX export and vector database build."""
     parser = argparse.ArgumentParser(
-        description="Exportiert CosPlace (ResNet-18) nach ONNX und erzeugt taipei_db.npz."
+        description="Exports CosPlace (ResNet-18) to ONNX and builds taipei_db.npz."
     )
     parser.add_argument(
         "--fixed-batch",
         action="store_true",
-        help="Exportiert das ONNX-Modell mit fester Batch-Größe 4 statt dynamischer Batch-Achse.",
+        help="Exports the ONNX model with fixed batch size 4 instead of a dynamic batch axis.",
     )
     parser.add_argument(
         "--skip-int8",
         action="store_true",
-        help="Überspringt die zusätzliche dynamische INT8-Quantisierung.",
+        help="Skips the additional dynamic INT8 quantization.",
     )
     parser.add_argument(
         "--skip-export",
         action="store_true",
-        help="Überspringt den Modell-Export, falls cosplace_r18.onnx bereits existiert.",
+        help="Skips model export if cosplace_r18.onnx already exists.",
     )
     parser.add_argument(
         "--export-only",
         action="store_true",
-        help="Exportiert nur die ONNX-Modelle (ohne Aufbau der Vektordatenbank).",
+        help="Only exports the ONNX models (without building the vector database).",
     )
     return parser
 
 
 def main() -> None:
-    """Hauptablauf für Schritt 3 der PC-Pipeline."""
+    """Main workflow for Step 3 of the PC pipeline."""
     args = build_arg_parser().parse_args()
 
     print("=" * 72)
-    print("Taipei Edge GeoGuessr – Schritt 3: ONNX-Export & Vektordatenbank-Bau")
+    print("Taipei Edge GeoGuessr - Step 3: ONNX Export & Vector Database Build")
     print("=" * 72)
 
     if not args.skip_export or not config.ONNX_MODEL_FP32_PATH.exists():
@@ -403,7 +404,7 @@ def main() -> None:
                 int8_onnx_path=config.ONNX_MODEL_INT8_PATH,
             )
     else:
-        print(f"Überspringe Export – verwende vorhandenes Modell: {config.ONNX_MODEL_FP32_PATH}")
+        print(f"Skipping export - using existing model: {config.ONNX_MODEL_FP32_PATH}")
 
     if not args.export_only:
         build_reference_database(

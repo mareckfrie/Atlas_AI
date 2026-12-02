@@ -1,118 +1,118 @@
 # Taipei Edge GeoGuessr
 
-Vollständiges **Offline-Edge-AI-Projekt** zur visuellen Eigenlokalisierung (*Visual Place Recognition*) in Taipeh – entwickelt auf Windows und ausgelegt für die 1:1-Ausführung auf einem **Qualcomm Arduino UNO Q** (Debian Linux, 4 GB RAM, 32 GB Speicher, USB-HD-Kamera).
+Complete **offline Edge AI project** for Visual Place Recognition in Taipei - developed on Windows and designed for 1:1 execution on a **Qualcomm Arduino UNO Q** (Debian Linux, 4 GB RAM, 32 GB storage, USB HD camera).
 
-Das System nimmt 4 Fotos im 90°-Abstand im Uhrzeigersinn auf (0°, 90°, 180°, 270° relativ zu einer beliebigen Startrichtung), berechnet über ein nach ONNX exportiertes **CosPlace-Modell (ResNet-18 Backbone, 512D)** die vier Bild-Embeddings und bestimmt offline per **rotationsinvarianter Kosinus-Ähnlichkeit** den wahrscheinlichsten GPS-Standort in einer kompakten lokalen `float16`-Vektordatenbank.
+The system captures 4 photos at 90° clockwise intervals (0°, 90°, 180°, 270° relative to an arbitrary starting direction), computes the four image embeddings using a **CosPlace model (ResNet-18 backbone, 512D)** exported to ONNX, and determines the most likely GPS location offline via **rotation-invariant cosine similarity** against a compact local `float16` vector database.
 
 ---
 
-## Projektstruktur & Strikte Architektur-Trennung
+## Project Structure & Strict Architecture Split
 
 ```text
 Final Edge AI/
-├── config.py                         # Zentrale Parameter (BBox, 224x224, 512D, Pfade)
-├── .env.example                      # Vorlage für MAPILLARY_ACCESS_TOKEN
-├── requirements_pc.txt               # PC-Abhängigkeiten (inkl. PyTorch, ONNX, Mapillary)
-├── requirements_edge.txt             # Schlanke Edge-Abhängigkeiten (NUR onnxruntime, opencv, numpy)
+├── config.py                         # Central parameters (BBox, 224x224, 512D, paths)
+├── .env.example                      # Template for MAPILLARY_ACCESS_TOKEN
+├── requirements_pc.txt               # PC dependencies (incl. PyTorch, ONNX, Mapillary)
+├── requirements_edge.txt             # Lightweight edge dependencies (ONLY onnxruntime, opencv, numpy)
 │
-├── pc_pipeline/                      # 1. OFFLINE-VORBEREITUNG (nur auf dem Entwicklungs-PC)
-│   ├── 1_fetch_mapillary.py          # Lädt 360°-Panoramen via Mapillary Graph API v4 (+ Auto-Tiling)
-│   ├── 2_slice_panoramas.py          # Projiziert 360°-Panoramen in je 4x 90°-Perspektiven (cv2.remap)
-│   └── 3_export_and_build_db.py      # Exportiert CosPlace nach ONNX (+ INT8) & baut taipei_db.npz
+├── pc_pipeline/                      # 1. OFFLINE PREPARATION (development PC only)
+│   ├── 1_fetch_mapillary.py          # Downloads 360° panoramas via Mapillary Graph API v4 (+ auto-tiling)
+│   ├── 2_slice_panoramas.py          # Projects 360° panoramas into 4x 90° perspectives (cv2.remap)
+│   └── 3_export_and_build_db.py      # Exports CosPlace to ONNX (+ INT8) & builds taipei_db.npz
 │
-├── data/                             # Zwischenspeicher der PC-Pipeline (bleibt auf dem PC)
-│   ├── raw_panos/                    # Heruntergeladene 360°-Panoramabilder (<id>.jpg)
-│   ├── sliced/                       # Entzerrte Perspektivbilder (<id>/000.jpg .. 270.jpg)
-│   └── metadata.json                 # GPS-Koordinaten & Kompasswinkel aller Standorte
+├── data/                             # Intermediate PC pipeline cache (stays on PC)
+│   ├── raw_panos/                    # Downloaded 360° panorama images (<id>.jpg)
+│   ├── sliced/                       # Undistorted perspective images (<id>/000.jpg .. 270.jpg)
+│   └── metadata.json                 # GPS coordinates & compass angles of all locations
 │
-└── edge_app/                         # 2. LIVE-EDGE-APP (für Arduino UNO Q – KEIN PyTorch!)
-    ├── locate.py                     # CLI-Lokalisierung (--camera / --test-dir) + Latenz-Benchmark
+└── edge_app/                         # 2. LIVE EDGE APP (for Arduino UNO Q - NO PyTorch!)
+    ├── locate.py                     # CLI localization (--camera / --test-dir) + latency benchmark
     ├── models/
-    │   ├── cosplace_r18.onnx         # Exportiertes FP32-Modell
-    │   └── cosplace_r18_int8.onnx    # Dynamisch INT8-quantisiertes Modell
+    │   ├── cosplace_r18.onnx         # Exported FP32 model
+    │   └── cosplace_r18_int8.onnx    # Dynamically INT8-quantized model
     └── data/
-        └── taipei_db.npz             # Kompakte Offline-Vektordatenbank (float16 Embeddings + GPS)
+        └── taipei_db.npz             # Compact offline vector database (float16 embeddings + GPS)
 ```
 
 ---
 
-## Teil 1: Vorbereitung & Test auf dem Windows-PC
+## Part 1: Preparation & Testing on Windows PC
 
-### 1. Virtuelle Umgebung & Pakete installieren
-Mit **venv**:
+### 1. Virtual Environment & Install Packages
+Using **venv**:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements_pc.txt
 ```
-*(Alternativ mit **Anaconda / Conda**, empfohlen Python 3.11–3.12 für maximale ONNX/PyTorch-Wheel-Kompatibilität:)*
+*(Alternatively with **Anaconda / Conda**, Python 3.11-3.12 recommended for maximum ONNX/PyTorch wheel compatibility:)*
 ```powershell
 conda create -n taipei-geo python=3.12 -y
 conda activate taipei-geo
 pip install -r requirements_pc.txt
 ```
 
-### 2. Mapillary Access Token konfigurieren
-Kopiere `.env.example` zu `.env` und trage deinen Token aus dem [Mapillary Developer Dashboard](https://www.mapillary.com/dashboard/developers) ein:
+### 2. Configure Mapillary Access Token
+Copy `.env.example` to `.env` and enter your token from the [Mapillary Developer Dashboard](https://www.mapillary.com/dashboard/developers):
 ```powershell
 Copy-Item .env.example .env
-# In .env eintragen: MAPILLARY_ACCESS_TOKEN=MLY|...
+# Add to .env: MAPILLARY_ACCESS_TOKEN=MLY|...
 ```
 
-### 3. Offline-Pipeline ausführen
+### 3. Run the Offline Pipeline
 
-**Schritt 1 – 360°-Panoramen aus Taipeh herunterladen:**
+**Step 1 - Download 360° panoramas from Taipei:**
 ```powershell
-# Standard-Testgebiet in Taipeh (121.530,25.040,121.538,25.046):
+# Default test area in Taipei (121.530,25.040,121.538,25.046):
 python pc_pipeline/1_fetch_mapillary.py
 
-# Später für ganz Taipeh (automatisches Tiling < 0.01 Quadratgrad + 15m Mindestabstand):
+# Later for all of Taipei (automatic tiling < 0.01 sq deg + 15m minimum spacing):
 python pc_pipeline/1_fetch_mapillary.py --full-taipei --min-distance-m 15
 ```
 
-**Schritt 2 – Panoramen in 4 unverzerrte Perspektiven (0°, 90°, 180°, 270°) umrechnen:**
+**Step 2 - Convert panoramas into 4 undistorted perspectives (0°, 90°, 180°, 270°):**
 ```powershell
 python pc_pipeline/2_slice_panoramas.py
 ```
 
-**Schritt 3 – CosPlace (ResNet-18) nach ONNX (+ INT8) exportieren & Datenbank bauen:**
+**Step 3 - Export CosPlace (ResNet-18) to ONNX (+ INT8) & build database:**
 ```powershell
 python pc_pipeline/3_export_and_build_db.py
 ```
-> **Tipp:** Mit `python pc_pipeline/3_export_and_build_db.py --export-only` lässt sich der reine ONNX-/INT8-Export auch schon vor dem Mapillary-Download testen.
+> **Tip:** With `python pc_pipeline/3_export_and_build_db.py --export-only`, you can test the ONNX/INT8 export before downloading from Mapillary.
 
-### 4. Lokaler Funktionstest auf dem PC
+### 4. Local Functional Test on PC
 ```powershell
-# A) Schneller Offline-Test mit 4 Perspektivbildern eines beliebigen Referenzorts:
-python edge_app/locate.py --test-dir data/sliced/<EINE_PANO_ID>
+# A) Quick offline test with 4 perspective images of any reference location:
+python edge_app/locate.py --test-dir data/sliced/<A_PANO_ID>
 
-# B) Vergleich mit dem dynamisch INT8-quantisierten Modell:
-python edge_app/locate.py --test-dir data/sliced/<EINE_PANO_ID> --int8
+# B) Comparison with the dynamically INT8-quantized model:
+python edge_app/locate.py --test-dir data/sliced/<A_PANO_ID> --int8
 
-# C) Live-Test mit angeschlossener USB-Webcam (Leertaste/Enter für 4 Aufnahmen):
+# C) Live test with connected USB webcam (Space/Enter for 4 captures):
 python edge_app/locate.py --camera
 ```
 
 ---
 
-## Teil 2: Deployment auf den Qualcomm Arduino UNO Q (Debian Linux)
+## Part 2: Deployment on the Qualcomm Arduino UNO Q (Debian Linux)
 
-### 1. Welche Dateien müssen kopiert werden?
-Auf den Arduino UNO Q werden **ausschließlich** die schlanken Laufzeitdateien übertragen (weder PyTorch noch die großen Rohdaten aus `data/` oder `pc_pipeline/` werden benötigt):
+### 1. Which files need to be copied?
+**Only** the lightweight runtime files are transferred to the Arduino UNO Q (neither PyTorch nor the large raw data in `data/` or `pc_pipeline/` are needed):
 
 - `requirements_edge.txt`
-- `config.py` *(optional – `edge_app/locate.py` besitzt identische Fallback-Defaults und läuft auch komplett eigenständig)*
-- `edge_app/` inklusive:
+- `config.py` *(optional - `edge_app/locate.py` has identical fallback defaults and also runs completely standalone)*
+- `edge_app/` including:
   - `edge_app/locate.py`
-  - `edge_app/models/cosplace_r18.onnx` *(und optional `cosplace_r18_int8.onnx`)*
+  - `edge_app/models/cosplace_r18.onnx` *(and optionally `cosplace_r18_int8.onnx`)*
   - `edge_app/data/taipei_db.npz`
 
-Übertragung z. B. per `scp` vom Windows-PC aus:
+Transfer e.g. via `scp` from the Windows PC:
 ```powershell
 scp -r requirements_edge.txt config.py edge_app user@<ARDUINO_UNO_Q_IP>:~/taipei_geoguessr/
 ```
 
-### 2. Installation auf dem Arduino UNO Q
+### 2. Installation on the Arduino UNO Q
 ```bash
 cd ~/taipei_geoguessr
 python3 -m venv .venv
@@ -120,18 +120,18 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements_edge.txt
 ```
-*(Falls auf Debian kein X11/Desktop installiert ist, kann in `requirements_edge.txt` alternativ auch `opencv-python-headless` genutzt werden – `locate.py` erkennt SSH-/Headless-Betrieb automatisch.)*
+*(If X11/Desktop is not installed on Debian, `opencv-python-headless` can alternatively be used in `requirements_edge.txt` - `locate.py` automatically detects SSH/headless mode.)*
 
-### 3. Live-Ausführung & Edge-Benchmark auf dem Board
+### 3. Live Execution & Edge Benchmark on the Board
 ```bash
-# Standardmodus mit USB-Kamera (4x 90° im Uhrzeigersinn per Leertaste/Enter):
+# Default mode with USB camera (4x 90° clockwise via Space/Enter):
 python edge_app/locate.py --camera
 
-# Explizit im reinen SSH-Terminal-Modus ohne Monitor & Speichern der 4 Fotos:
+# Explicitly in pure SSH terminal mode without monitor & saving the 4 photos:
 python edge_app/locate.py --camera --headless --save-captures
 
-# Benchmark: FP32 vs. INT8 sowie feste CPU-Thread-Anzahl testen:
+# Benchmark: test FP32 vs. INT8 as well as fixed CPU thread count:
 python edge_app/locate.py --camera --int8 --threads 4
 ```
 
-Das Terminal gibt anschließend die **Top-3 GPS-Koordinaten**, den **Kosinus-Konfidenz-Score**, die **geschätzte Himmelsrichtung des ersten Fotos**, direkte **Google-Maps-Links** sowie die aufgeschlüsselten **Preprocessing-, ONNX-Inferenz- und Matching-Latenzen in Millisekunden** aus.
+The terminal then outputs the **Top-3 GPS coordinates**, the **cosine confidence score**, the **estimated compass direction of the first photo**, direct **Google Maps links**, and the itemized **preprocessing, ONNX inference, and matching latencies in milliseconds**.

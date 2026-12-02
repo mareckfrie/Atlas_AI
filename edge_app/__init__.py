@@ -1,1 +1,1 @@
-"""Schlanke Edge-Applikation für den Qualcomm Arduino UNO Q (ohne PyTorch)."""
+"""Lightweight edge application for the Qualcomm Arduino UNO Q (without PyTorch)."""

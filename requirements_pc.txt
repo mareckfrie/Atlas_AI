@@ -1,5 +1,5 @@
 # ============================================================================
-# PC-Pipeline Abhängigkeiten (Offline-Vorbereitung & Modell-Export auf Windows)
+# PC Pipeline Dependencies (Offline Preparation & Model Export on Windows)
 # Installation: pip install -r requirements_pc.txt
 # ============================================================================
 torch>=2.1.0
