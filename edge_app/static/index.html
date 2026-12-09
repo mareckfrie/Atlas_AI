@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Atlas - AI : Monitoring Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="console-root">
+    <!-- 44px Tactical Top Bar (#111114, 1px hairline) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-title">Atlas - AI : Monitoring Dashboard</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sector">NTUT · TAIPEI · WGS84</span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="cursor-gps" id="cursorGps">25.043450°N  121.535200°E</span>
+        <div class="status-pill" id="statusPill" data-state="connecting">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-label" id="statusText">CONNECTING</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Full-Viewport Dark Console -->
+    <main class="console-workspace">
+      <!-- Left/Center: Square Satellite Frame with Dynamic GPS Coordinate Bezel -->
+      <section class="map-stage" aria-label="NTUT Satellite Tactical Map">
+        <div class="map-bezel">
+          <!-- Dynamic Longitude Scale (Top) -->
+          <div class="ruler-lon" id="rulerLon"></div>
+
+          <div class="bezel-middle">
+            <!-- Dynamic Latitude Scale (Left) -->
+            <div class="ruler-lat" id="rulerLat"></div>
+
+            <!-- 1:1 Satellite Viewport -->
+            <div class="map-viewport" id="mapViewport">
+              <!-- Scaled satellite raster only -->
+              <div class="map-inner" id="mapInner">
+                <img
+                  src="/ntut_map.png?v=sat"
+                  alt="Satellite GPS map around NTUT Campus, Taipei"
+                  class="gps-map-img"
+                  id="gpsMapImg"
+                  draggable="false"
+                />
+              </div>
+
+              <!-- Unscaled 1:1 native-DPI road highlight canvas -->
+              <canvas class="roads-canvas" id="roadsCanvas"></canvas>
+
+              <!-- Unscaled 1:1 native vector labels & pings (razor-sharp at all zoom levels) -->
+              <div class="overlay-layer" id="labelsLayer"></div>
+              <div class="overlay-layer" id="historyLayer"></div>
+
+              <div class="active-ping" id="activePing" hidden>
+                <span class="ping-pulse"></span>
+                <span class="ping-pin"></span>
+                <div class="ping-tag" id="pingTooltip"></div>
+              </div>
+
+              <!-- Solid #111114 1px Control Bar -->
+              <div class="map-toolbar">
+                <button type="button" class="tool-btn active" id="btnLabels" title="Toggle road highlights & labels">
+                  ROADS
+                </button>
+                <span class="tool-divider" aria-hidden="true"></span>
+                <button type="button" class="tool-btn tool-icon" id="btnZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+                <button type="button" class="tool-btn tool-zoom" id="btnZoomReset" title="Reset zoom to 1.0x">1.0×</button>
+                <button type="button" class="tool-btn tool-icon" id="btnZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Graphite Inspector Rail (#111114, 1px hairlines, zero floating boxes) -->
+      <aside class="inspector-rail">
+        <!-- Block 1: Estimated Position & Nearest Address -->
+        <section class="rail-block">
+          <div class="block-header">
+            <span class="block-label">ESTIMATED POSITION</span>
+            <span class="seq-readout" id="seqTag">STANDBY</span>
+          </div>
+
+          <h1 class="address-primary" id="dispPlaceTitle">Awaiting target fix</h1>
+          <p class="address-secondary" id="dispPlaceSub">
+            Push a GPS coordinate to place a target marker and resolve the nearest street address.
+          </p>
+
+          <dl class="telemetry-rows">
+            <div class="telemetry-row">
+              <dt>LATITUDE</dt>
+              <dd id="dispLat">—</dd>
+            </div>
+            <div class="telemetry-row">
+              <dt>LONGITUDE</dt>
+              <dd id="dispLon">—</dd>
+            </div>
+            <div class="telemetry-row">
+              <dt>TIMESTAMP</dt>
+              <dd class="row-with-action">
+                <span id="dispTime">—</span>
+                <button type="button" class="inline-btn" id="btnCopy" hidden>COPY</button>
+              </dd>
+            </div>
+          </dl>
+
+          <div class="bounds-warning" id="outWarning" hidden>
+            <span class="warn-dot" aria-hidden="true"></span>
+            <span>Coordinates outside NTUT sector — marker clamped to perimeter.</span>
+          </div>
+        </section>
+
+        <!-- Block 2: Manual Coordinate Injector -->
+        <section class="rail-block">
+          <div class="block-header">
+            <span class="block-label">MANUAL COORDINATE</span>
+            <button type="button" class="inline-btn" id="btnClear" hidden>CLEAR</button>
+          </div>
+
+          <form id="coordForm" class="coord-form">
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-label">LAT</span>
+                <input
+                  type="text"
+                  id="inLat"
+                  placeholder="25.043450"
+                  autocomplete="off"
+                  required
+                />
+              </label>
+
+              <label class="field">
+                <span class="field-label">LON</span>
+                <input
+                  type="text"
+                  id="inLon"
+                  placeholder="121.534600"
+                  autocomplete="off"
+                  required
+                />
+              </label>
+            </div>
+
+            <button type="submit" class="submit-btn">LOCATE TARGET</button>
+          </form>
+        </section>
+
+        <!-- Minimal API Hook Reference at Rail Foot -->
+        <footer class="rail-footer">
+          <span class="api-hook">POST /api/position · {"lat", "lon"}</span>
+        </footer>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

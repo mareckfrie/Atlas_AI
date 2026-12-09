@@ -1,0 +1,707 @@
+/* ==========================================================================
+   Atlas - AI : Monitoring Dashboard
+   Template A: Tactical Dark Mission Console
+   Surfaces: #09090B canvas · #111114 panel · #18181B elevated · 1px hairlines
+   Semantic accents strictly reserved: #10B981 live · #F59E0B warn · #EF4444 pin
+   ========================================================================== */
+
+:root {
+  --bg-base: #09090b;
+  --bg-panel: #111114;
+  --bg-elevated: #18181b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-focus: rgba(255, 255, 255, 0.24);
+
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  --state-ok: #10b981;
+  --state-warn: #f59e0b;
+  --state-err: #ef4444;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.console-root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------------------------
+   44px Top Tactical Instrument Bar
+   -------------------------------------------------------------------------- */
+.topbar {
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 18px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.brand-sep {
+  color: var(--text-muted);
+  opacity: 0.5;
+  font-size: 12px;
+}
+
+.brand-sector {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cursor-gps {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-warn);
+  flex-shrink: 0;
+}
+
+.status-pill[data-state="live"] {
+  color: var(--text-primary);
+}
+
+.status-pill[data-state="live"] .status-dot {
+  background: var(--state-ok);
+}
+
+.status-pill[data-state="offline"] .status-dot {
+  background: var(--state-err);
+}
+
+/* --------------------------------------------------------------------------
+   Workspace Split: Dark Stage (#09090B) + Graphite Rail (#111114)
+   -------------------------------------------------------------------------- */
+.console-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 352px;
+}
+
+.map-stage {
+  min-height: 0;
+  padding: 16px 20px;
+  background: var(--bg-base);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Tactical Coordinate Bezel around the 1:1 Satellite Square */
+.map-bezel {
+  width: min(100%, calc(100vh - 76px));
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 10px 10px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ruler-lon {
+  position: relative;
+  height: 20px;
+  margin-left: 54px;
+  overflow: hidden;
+}
+
+.bezel-middle {
+  display: flex;
+  align-items: stretch;
+}
+
+.ruler-lat {
+  position: relative;
+  width: 54px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.tick-lon,
+.tick-lat {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tick-lon {
+  top: 4px;
+  transform: translateX(-50%);
+}
+
+.tick-lat {
+  right: 6px;
+  transform: translateY(-50%);
+}
+
+.map-viewport {
+  position: relative;
+  flex: 1;
+  aspect-ratio: 1 / 1;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.map-viewport.zoomed {
+  cursor: grab;
+}
+
+.map-viewport.dragging {
+  cursor: grabbing;
+}
+
+.map-inner {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+.gps-map-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+/* Unscaled 1:1 native-DPI road highlight canvas */
+.roads-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.roads-canvas[hidden],
+.overlay-layer[hidden] {
+  display: none;
+}
+
+/* Unscaled 1:1 native vector labels & pings -> razor-sharp at every zoom */
+.overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.street-item,
+.poi-item,
+.past-ping-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+
+.street-label {
+  display: inline-block;
+  transform: translate(-50%, -50%) rotate(var(--angle, 0deg));
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(9, 9, 11, 0.72);
+}
+
+/* Dark Tactical Monochrome POI Tags */
+.poi-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  padding: 2.5px 7px;
+  border-radius: 3px;
+  background: var(--bg-panel);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.poi-marker {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.poi-tag.campus .poi-marker {
+  background: var(--text-primary);
+}
+
+/* Past & Active Target Pings */
+.past-ping {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  left: -4px;
+  top: -4px;
+  border-radius: 50%;
+  background: var(--bg-panel);
+  border: 1.5px solid var(--text-primary);
+}
+
+.active-ping {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.active-ping.animate-move {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ping-pulse {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  left: -20px;
+  top: -20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--state-err);
+  background: rgba(239, 68, 68, 0.18);
+  animation: targetPulse 1.8s ease-out infinite;
+}
+
+@keyframes targetPulse {
+  0% {
+    transform: scale(0.32);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+/* Precision GPS Pin whose bottom tip touches exact (0, 0) */
+.ping-pin {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  left: -10px;
+  top: -24.1px;
+  background: var(--state-err);
+  border: 2px solid var(--text-primary);
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+}
+
+.ping-pin::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.ping-tag {
+  position: absolute;
+  left: 0;
+  bottom: 30px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  border-radius: 3px;
+}
+
+/* Solid #111114 1px Map Control Bar (no glassmorphism, no shadow) */
+.map-toolbar {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-panel);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  padding: 2px;
+}
+
+.tool-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.tool-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.tool-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.tool-btn.active {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.tool-icon {
+  width: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.tool-zoom {
+  min-width: 42px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* --------------------------------------------------------------------------
+   Right Graphite Inspector Rail (#111114, 1px hairlines, zero cards/boxes)
+   -------------------------------------------------------------------------- */
+.inspector-rail {
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rail-block {
+  padding: 22px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.block-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.seq-readout {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.seq-readout.active {
+  color: var(--state-err);
+}
+
+.address-primary {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.address-secondary {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+/* Hairline Telemetry Rows */
+.telemetry-rows {
+  margin: 18px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.telemetry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.telemetry-row dt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.telemetry-row dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.row-with-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inline-btn {
+  appearance: none;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.inline-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-focus);
+}
+
+.bounds-warning {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--state-warn);
+}
+
+.bounds-warning[hidden] {
+  display: none;
+}
+
+.warn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-warn);
+  flex-shrink: 0;
+}
+
+/* Coordinate Injector Form */
+.coord-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.field input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  transition: border-color 0.12s ease;
+}
+
+.field input::placeholder {
+  color: var(--text-muted);
+}
+
+.field input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.submit-btn {
+  appearance: none;
+  height: 34px;
+  border: 1px solid var(--text-primary);
+  border-radius: 4px;
+  background: var(--text-primary);
+  color: var(--bg-base);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.submit-btn:hover {
+  opacity: 0.88;
+}
+
+.rail-footer {
+  margin-top: auto;
+  padding: 14px 22px;
+}
+
+.api-hook {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 920px) {
+  .console-root {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .console-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .map-bezel {
+    width: min(100%, 600px);
+  }
+
+  .cursor-gps {
+    display: none;
+  }
+
+  .inspector-rail {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "image": "/ntut_map.png",
+  "width_px": 1360,
+  "height_px": 1360,
+  "zoom": 17,
+  "tile_px": 256,
+  "world_px": 33554432,
+  "crop_origin_x": 28104438,
+  "crop_origin_y": 14364233,
+  "center_lat": 25.04345,
+  "center_lon": 121.5352,
+  "north_lat": 25.050059,
+  "south_lat": 25.03684,
+  "west_lon": 121.527908,
+  "east_lon": 121.542499
+}
