@@ -670,6 +670,54 @@ body {
   opacity: 0.88;
 }
 
+/* Board Memory Bar & Compact Rows */
+.ram-pct {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.ram-pct[data-level="nominal"] {
+  color: var(--state-ok);
+}
+
+.ram-pct[data-level="warn"] {
+  color: var(--state-warn);
+}
+
+.ram-pct[data-level="critical"] {
+  color: var(--state-err);
+}
+
+.ram-track {
+  height: 3px;
+  width: 100%;
+  background: var(--bg-elevated);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.ram-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--state-ok);
+  transition: width 0.25s ease, background-color 0.2s ease;
+}
+
+.ram-fill[data-level="warn"] {
+  background: var(--state-warn);
+}
+
+.ram-fill[data-level="critical"] {
+  background: var(--state-err);
+}
+
+.telemetry-rows-tight {
+  margin-top: 14px;
+}
+
 .rail-footer {
   margin-top: auto;
   padding: 14px 22px;

@@ -178,14 +178,45 @@ def load_map_meta() -> Dict[str, Any]:
 
 
 class PingStore:
-    """Thread-safe store receiving coordinates one by one and broadcasting SSE pings."""
+    """Thread-safe store receiving coordinates and board RAM telemetry and broadcasting SSE."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pings: List[Dict[str, Any]] = []
+        self._telemetry: Optional[Dict[str, Any]] = None
         self._seq: int = 0
         self._subscribers: List[queue.Queue[str]] = []
         self._meta: Dict[str, Any] = load_map_meta()
+
+    @staticmethod
+    def _extract_telemetry(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        keys = ("ram_total_mb", "ram_used_mb", "ram_available_mb", "ram_pct", "proc_rss_mb", "infer_ms")
+        parsed: Dict[str, Any] = {}
+        for k in keys:
+            val = raw.get(k)
+            if val is None or val == "":
+                continue
+            num = float(val)
+            if math.isfinite(num) and num >= 0.0:
+                parsed[k] = round(num, 1)
+        if not parsed:
+            return None
+        if (
+            "ram_pct" not in parsed
+            and "ram_used_mb" in parsed
+            and parsed.get("ram_total_mb", 0) > 0
+        ):
+            parsed["ram_pct"] = round(100.0 * parsed["ram_used_mb"] / parsed["ram_total_mb"], 1)
+        if (
+            "ram_available_mb" not in parsed
+            and "ram_total_mb" in parsed
+            and "ram_used_mb" in parsed
+        ):
+            parsed["ram_available_mb"] = round(
+                max(0.0, parsed["ram_total_mb"] - parsed["ram_used_mb"]), 1
+            )
+        parsed["time_local"] = datetime.now().strftime("%H:%M:%S")
+        return parsed
 
     def subscribe(self) -> queue.Queue[str]:
         q: queue.Queue[str] = queue.Queue(maxsize=32)
@@ -245,6 +276,8 @@ class PingStore:
         with _ADDRESS_LOCK:
             cached_addr = _ADDRESS_CACHE.get(key)
 
+        telemetry = self._extract_telemetry(raw)
+
         with self._lock:
             self._seq += 1
             seq = self._seq
@@ -258,6 +291,9 @@ class PingStore:
                 "timestamp": now.isoformat(),
                 "time_local": datetime.now().strftime("%H:%M:%S"),
             }
+            if telemetry is not None:
+                self._telemetry = telemetry
+                ping["telemetry"] = telemetry
             self._pings.append(ping)
             if len(self._pings) > 100:
                 self._pings = self._pings[-100:]
@@ -269,6 +305,15 @@ class PingStore:
             ).start()
 
         return ping
+
+    def update_telemetry(self, raw: Dict[str, Any]) -> Dict[str, Any]:
+        telemetry = self._extract_telemetry(raw)
+        if telemetry is None:
+            raise ValueError("Payload must include at least one RAM metric (e.g. 'ram_used_mb', 'ram_total_mb').")
+        with self._lock:
+            self._telemetry = telemetry
+            self._broadcast_locked("telemetry", telemetry)
+            return telemetry
 
     def clear(self) -> None:
         with self._lock:
@@ -283,6 +328,7 @@ class PingStore:
                 "map": self._meta,
                 "current": self._pings[-1] if self._pings else None,
                 "pings": list(self._pings),
+                "telemetry": self._telemetry,
             }
 
 
@@ -391,6 +437,15 @@ def make_handler(store: PingStore):
                     ping = store.add_ping(payload)
                     print(f"[Ping #{ping['seq']}] lat={ping['lat']:.6f}, lon={ping['lon']:.6f}", flush=True)
                     self._send_json(HTTPStatus.OK, {"ok": True, "ping": ping})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/telemetry":
+                try:
+                    payload = json.loads(raw.decode("utf-8") or "{}")
+                    telemetry = store.update_telemetry(payload)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "telemetry": telemetry})
                 except Exception as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                 return

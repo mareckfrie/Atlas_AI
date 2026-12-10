@@ -15,6 +15,7 @@
   let roadWays = [];
   let mainRoadLabels = [];
   let pings = [];
+  let telemetry = null;
   let labelNodes = [];
 
   const view = {
@@ -56,6 +57,10 @@
   const dispTime = document.getElementById("dispTime");
   const btnCopy = document.getElementById("btnCopy");
   const outWarning = document.getElementById("outWarning");
+  const ramPct = document.getElementById("ramPct");
+  const ramFill = document.getElementById("ramFill");
+  const ramSystem = document.getElementById("ramSystem");
+  const ramProcess = document.getElementById("ramProcess");
 
   const coordForm = document.getElementById("coordForm");
   const inLat = document.getElementById("inLat");
@@ -408,11 +413,51 @@
     dispPlaceSub.textContent = addr.sub;
     dispLat.textContent = `${current.lat.toFixed(6)}° N`;
     dispLon.textContent = `${current.lon.toFixed(6)}° E`;
-    dispTime.textContent = current.time_local || "LIVE";
+    const timeStr = current.time_local || "LIVE";
+    dispTime.textContent =
+      telemetry && typeof telemetry.infer_ms === "number"
+        ? `${timeStr} · ${telemetry.infer_ms.toFixed(0)} ms`
+        : timeStr;
     btnCopy.hidden = false;
     outWarning.hidden = pos.inside;
 
     positionAllOverlays(animatePing);
+  }
+
+  function renderTelemetry() {
+    if (!telemetry || typeof telemetry.ram_used_mb !== "number") {
+      ramPct.textContent = "IDLE";
+      ramPct.removeAttribute("data-level");
+      ramFill.style.width = "0%";
+      ramFill.dataset.level = "nominal";
+      ramSystem.textContent = "—";
+      ramProcess.textContent = "—";
+      return;
+    }
+
+    const total = telemetry.ram_total_mb;
+    const used = telemetry.ram_used_mb;
+    const pct =
+      typeof telemetry.ram_pct === "number"
+        ? telemetry.ram_pct
+        : total > 0
+          ? (100 * used) / total
+          : 0;
+    const clampedPct = Math.max(0, Math.min(100, pct));
+    const level = clampedPct >= 90 ? "critical" : clampedPct >= 75 ? "warn" : "nominal";
+
+    ramPct.textContent = `${clampedPct.toFixed(1)}%`;
+    ramPct.dataset.level = level;
+    ramFill.style.width = `${clampedPct.toFixed(1)}%`;
+    ramFill.dataset.level = level;
+    ramSystem.textContent =
+      typeof total === "number"
+        ? `${Math.round(used).toLocaleString()} / ${Math.round(total).toLocaleString()} MB`
+        : `${Math.round(used).toLocaleString()} MB`;
+    ramProcess.textContent =
+      typeof telemetry.proc_rss_mb === "number"
+        ? `${telemetry.proc_rss_mb.toFixed(1)} MB`
+        : "—";
   }
 
   btnCopy.addEventListener("click", () => {
@@ -475,7 +520,9 @@
       mapMeta = data.map;
       buildLabelsDom();
       pings = Array.isArray(data.pings) ? data.pings : [];
+      telemetry = data.telemetry || null;
       render(false);
+      renderTelemetry();
     });
 
     es.addEventListener("ping", (ev) => {
@@ -483,7 +530,16 @@
       if (!pings.length || pings[pings.length - 1].seq !== ping.seq) {
         pings.push(ping);
       }
+      if (ping.telemetry) {
+        telemetry = ping.telemetry;
+        renderTelemetry();
+      }
       render(true);
+    });
+
+    es.addEventListener("telemetry", (ev) => {
+      telemetry = JSON.parse(ev.data);
+      renderTelemetry();
     });
 
     es.addEventListener("address", (ev) => {

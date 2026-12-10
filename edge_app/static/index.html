@@ -122,7 +122,30 @@
           </div>
         </section>
 
-        <!-- Block 2: Manual Coordinate Injector -->
+        <!-- Block 2: Board RAM Telemetry (Arduino UNO Q) -->
+        <section class="rail-block" id="ramBlock">
+          <div class="block-header">
+            <span class="block-label">BOARD MEMORY (RAM)</span>
+            <span class="ram-pct" id="ramPct">IDLE</span>
+          </div>
+
+          <div class="ram-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="ram-fill" id="ramFill" data-level="nominal"></div>
+          </div>
+
+          <dl class="telemetry-rows telemetry-rows-tight">
+            <div class="telemetry-row">
+              <dt>SYSTEM</dt>
+              <dd id="ramSystem">—</dd>
+            </div>
+            <div class="telemetry-row">
+              <dt>ONNX RSS</dt>
+              <dd id="ramProcess">—</dd>
+            </div>
+          </dl>
+        </section>
+
+        <!-- Block 3: Manual Coordinate Injector -->
         <section class="rail-block">
           <div class="block-header">
             <span class="block-label">MANUAL COORDINATE</span>
