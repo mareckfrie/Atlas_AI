@@ -3,11 +3,11 @@ import os
 import logging
 from glob import glob
 from PIL import ImageFile
-
+from pathlib import Path
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 
-def read_images_paths(dataset_folder, get_abs_path=False):
+def read_images_paths(dataset_folder: Path, get_abs_path=False):
     """Find images within 'dataset_folder' and return their relative paths as a list.
     If there is a file 'dataset_folder'_images_paths.txt, read paths from such file.
     Otherwise, use glob(). Keeping the paths in the file speeds up computation,

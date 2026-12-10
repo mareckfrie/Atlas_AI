@@ -27,6 +27,7 @@ class GeoLocalizationNet_(nn.Module):
         """
         super().__init__()
         assert backbone in CHANNELS_NUM_IN_LAST_CONV, f"backbone must be one of {list(CHANNELS_NUM_IN_LAST_CONV.keys())}"
+        # feature dim is the number of channels in the last convolutio before aggregation 
         self.backbone, features_dim = _get_backbone(backbone)
         self.aggregation = nn.Sequential(
             L2Norm(),

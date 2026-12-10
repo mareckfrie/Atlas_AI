@@ -11,6 +11,7 @@ dist/
 .venv/
 venv/
 
+<<<<<<< HEAD
 # --- Training, Working Data & Colab Packaging ---
 work_data/
 checkpoints/
@@ -18,3 +19,6 @@ edge_artifacts/
 cache/
 logs/
 *.zip
+=======
+root_datafolder
+>>>>>>> 7076151725c3ac84ce5420c0ea6846c2f2eff3e3
