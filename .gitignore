@@ -5,7 +5,16 @@ __pycache__/
 .eggs/
 build/
 dist/
-# --- Environnements ---
+
+# --- Environments & Secrets ---
 .env
 .venv/
 venv/
+
+# --- Training, Working Data & Colab Packaging ---
+work_data/
+checkpoints/
+edge_artifacts/
+cache/
+logs/
+*.zip
