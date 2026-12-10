@@ -278,8 +278,8 @@ def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url:
 # ---------------------------------------------------------------------------
 def main() -> int:
     p = argparse.ArgumentParser(description="Atlas AI — live ONNX Runtime camera localization loop")
-    p.add_argument("--model", type=Path, default=Path("edge_artifacts/eigenplaces_r101_int8.onnx"))
-    p.add_argument("--db", type=Path, default=Path("edge_artifacts/ntut_db.npz"))
+    p.add_argument("--model", type=Path, default=Path("eigenplaces_r101_int8.onnx"))
+    p.add_argument("--db", type=Path, default=Path("ntut_db.npz"))
     p.add_argument("--camera", type=int, default=0, help="OpenCV camera index (/dev/videoN)")
     p.add_argument("--image", type=Path, default=None, help="Run once on an image file instead of the camera")
     p.add_argument("--input-size", type=int, default=512, help="Fallback if the ONNX input H/W is dynamic")
