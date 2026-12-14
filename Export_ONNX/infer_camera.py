@@ -418,6 +418,14 @@ def main() -> int:
                 cycle_start = time.perf_counter()
 
                 frame = capture_fresh_frame(cap, args.flush)
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
+                if blur_score < 90:
+                    if args.show:
+                        cv2.imshow("Atlas AI — last captured frame", frame)
+                        if cv2.waitKey(1) & 0xFF in (27, ord("q")):
+                            break
+                    continue
                 capture_ms = (time.perf_counter() - cycle_start) * 1000.0
 
                 result = predict(session, db, frame, size, args.top_k)  # blocks until prediction is done
