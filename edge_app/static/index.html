@@ -122,6 +122,23 @@
           </div>
         </section>
 
+        <!-- Block: Inference performance (latency + FPS from the model loop) -->
+        <section class="rail-block">
+          <div class="block-header">
+            <span class="block-label">INFERENCE</span>
+          </div>
+          <dl class="telemetry-rows telemetry-rows-tight">
+            <div class="telemetry-row">
+              <dt>LATENCY</dt>
+              <dd id="inferLatency">—</dd>
+            </div>
+            <div class="telemetry-row">
+              <dt>FPS</dt>
+              <dd id="inferFps">—</dd>
+            </div>
+          </dl>
+        </section>
+
         <!-- Block 2: Board RAM Telemetry (Arduino UNO Q) -->
         <section class="rail-block" id="ramBlock">
           <div class="block-header">

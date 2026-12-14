@@ -190,7 +190,10 @@ class PingStore:
 
     @staticmethod
     def _extract_telemetry(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        keys = ("ram_total_mb", "ram_used_mb", "ram_available_mb", "ram_pct", "proc_rss_mb", "infer_ms")
+        keys = (
+            "ram_total_mb", "ram_used_mb", "ram_available_mb", "ram_pct", "proc_rss_mb",
+            "infer_ms", "latency_ms", "fps",
+        )
         parsed: Dict[str, Any] = {}
         for k in keys:
             val = raw.get(k)
@@ -455,14 +458,57 @@ def make_handler(store: PingStore):
     return Handler
 
 
+def start_mqtt_listener(store: PingStore, broker: str, port: int, topic: str) -> Optional[Any]:
+    """Subscribe to the inference topic and turn every message into a ping on the map.
+
+    Expected JSON payload (published by Export_ONNX/infer_camera.py):
+        {"lat": ..., "lon": ..., "latency_ms": ..., "fps": ...}  (+ optional ram_* fields)
+    paho-mqtt is imported lazily so the dashboard stays dependency-free without --mqtt-broker.
+    """
+    try:
+        import paho.mqtt.client as mqtt
+    except ImportError:
+        print("[mqtt] paho-mqtt not installed (pip install paho-mqtt) -> MQTT listener disabled")
+        return None
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="atlas_dashboard")
+
+    def on_connect(cl, userdata, flags, reason_code, properties=None):
+        print(f"[mqtt] Connected to {broker}:{port} ({reason_code}) -> subscribing to '{topic}'", flush=True)
+        cl.subscribe(topic, qos=0)  # re-subscribe on every (re)connection
+
+    def on_message(cl, userdata, msg):
+        try:
+            payload = json.loads(msg.payload.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("payload must be a JSON object")
+            ping = store.add_ping(payload)
+            print(f"[MQTT Ping #{ping['seq']}] lat={ping['lat']:.6f}, lon={ping['lon']:.6f}", flush=True)
+        except Exception as exc:
+            print(f"[mqtt] Ignored message on '{msg.topic}': {exc}", flush=True)
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect_async(broker, port, keepalive=60)
+    client.loop_start()
+    return client
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="NTUT GPS Map Ping Visualization Dashboard")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--open", action="store_true")
+    parser.add_argument("--mqtt-broker", type=str, default=None,
+                        help="MQTT broker host to subscribe to (e.g. localhost). Omit to disable MQTT")
+    parser.add_argument("--mqtt-port", type=int, default=1883)
+    parser.add_argument("--mqtt-topic", type=str, default="atlas/position")
     args = parser.parse_args()
 
     store = PingStore()
+    mqtt_client = None
+    if args.mqtt_broker:
+        mqtt_client = start_mqtt_listener(store, args.mqtt_broker, args.mqtt_port, args.mqtt_topic)
     meta = load_map_meta()
     server = ThreadingHTTPServer((args.host, args.port), make_handler(store))
     url = f"http://localhost:{args.port}"
@@ -486,6 +532,9 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        if mqtt_client is not None:
+            mqtt_client.loop_stop()
+            mqtt_client.disconnect()
         server.server_close()
     return 0
 

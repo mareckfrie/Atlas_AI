@@ -61,6 +61,8 @@
   const ramFill = document.getElementById("ramFill");
   const ramSystem = document.getElementById("ramSystem");
   const ramProcess = document.getElementById("ramProcess");
+  const inferLatency = document.getElementById("inferLatency");
+  const inferFps = document.getElementById("inferFps");
 
   const coordForm = document.getElementById("coordForm");
   const inLat = document.getElementById("inLat");
@@ -425,6 +427,11 @@
   }
 
   function renderTelemetry() {
+    const latency = telemetry && (typeof telemetry.latency_ms === "number" ? telemetry.latency_ms : null);
+    const fps = telemetry && (typeof telemetry.fps === "number" ? telemetry.fps : null);
+    inferLatency.textContent = latency !== null ? `${latency.toFixed(0)} ms` : "—";
+    inferFps.textContent = fps !== null ? `${fps.toFixed(1)} FPS` : "—";
+
     if (!telemetry || typeof telemetry.ram_used_mb !== "number") {
       ramPct.textContent = "IDLE";
       ramPct.removeAttribute("data-level");

@@ -6,23 +6,29 @@ Sequential capture/predict cycle (PyTorch-free, runs on the Arduino UNO Q):
     2. Preprocess exactly like build_ntut_db.py (center square crop -> resize -> ImageNet norm).
     3. Run the ONNX model (FP32 or Static INT8 QDQ) -> 512-D L2-normalized descriptor.
     4. Cosine-match against every view of every location in ntut_db.npz (N x 4 x 512).
-    5. Print / push the estimated position, then go back to step 1.
+    5. Print / publish the estimated position (MQTT + optional HTTP dashboard), then go back to 1.
 
 The next photo is only taken once the previous prediction is finished, so the capture
 rate adapts automatically to the model latency (no fixed timer to tune). Stale frames
 queued in the camera driver during inference are flushed before each capture.
 
-Usage:
-    # Live camera loop (headless, e.g. over SSH on the UNO Q)
-    python export_onnx/infer_camera.py \
-        --model edge_artifacts/eigenplaces_r101_int8.onnx \
-        --db edge_artifacts/ntut_db.npz
+MQTT payload published after every prediction (topic/broker/port from config.yaml):
+    {"lat": 25.042037, "lon": 121.534581, "latency_ms": 78.4, "fps": 12.8, "ram_used_mb": ...}
+    latency_ms = full cycle (capture + preprocessing + inference + matching)
+    fps        = 1000 / latency_ms
 
-    # Same, and push each estimate to the monitoring dashboard (edge_app/dashboard.py)
-    python export_onnx/infer_camera.py --dashboard-url http://127.0.0.1:8080
+Dashboard: either HTTP (--dashboard-url / `dashboard.url` in config.yaml, no broker needed)
+or MQTT (edge_app/dashboard.py --mqtt-broker <host> subscribes to the same topic).
+
+Usage:
+    # Live camera on /dev/video0, publish to the MQTT broker set in Export_ONNX/config.yaml
+    python Export_ONNX/infer_camera.py 0
+
+    # Same, plus push each estimate to the monitoring dashboard (edge_app/dashboard.py)
+    python Export_ONNX/infer_camera.py 0 --dashboard-url http://127.0.0.1:8080
 
     # Offline test on a single image (no camera needed)
-    python export_onnx/infer_camera.py --image path/to/street.jpg
+    python Export_ONNX/infer_camera.py --image path/to/street.jpg
 """
 
 from __future__ import annotations
@@ -38,6 +44,10 @@ from typing import Any, Dict, List, Optional
 import cv2
 import numpy as np
 import onnxruntime as ort
+import paho.mqtt.client as mqtt
+import yaml
+
+SCRIPT_DIR = Path(__file__).resolve().parent
 
 # Camera specs (README §4 Hardware Setup): Logitech Brio 105, 1080p USB camera
 CAMERA_WIDTH = 1920
@@ -48,6 +58,25 @@ CAMERA_FPS = 30
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 DB_HEADINGS = (0, 90, 180, 270)  # view order stored in ntut_db.npz
+
+
+# ---------------------------------------------------------------------------
+# Config & paths
+# ---------------------------------------------------------------------------
+def resolve_local(path: Path) -> Path:
+    """Relative paths are looked up in the CWD first, then next to this script."""
+    if path.is_absolute() or path.exists():
+        return path
+    candidate = SCRIPT_DIR / path
+    return candidate if candidate.exists() else path
+
+
+def load_config(config_path: Path) -> Dict[str, Any]:
+    path = resolve_local(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Configuration file not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +246,7 @@ def read_board_ram() -> Dict[str, float]:
 
 
 # ---------------------------------------------------------------------------
-# Output
+# Output (console, HTTP dashboard, MQTT)
 # ---------------------------------------------------------------------------
 def push_to_dashboard(
     url: str,
@@ -225,12 +254,16 @@ def push_to_dashboard(
     lon: float,
     ram: Optional[Dict[str, float]] = None,
     infer_ms: Optional[float] = None,
+    latency_ms: Optional[float] = None,
 ) -> None:
     payload: Dict[str, Any] = {"lat": lat, "lon": lon}
     if ram:
         payload.update(ram)
     if infer_ms is not None:
         payload["infer_ms"] = round(infer_ms, 1)
+    if latency_ms is not None and latency_ms > 0:
+        payload["latency_ms"] = round(latency_ms, 1)
+        payload["fps"] = round(1000.0 / latency_ms, 1)
     req = urllib.request.Request(
         url.rstrip("/") + "/api/position",
         data=json.dumps(payload).encode("utf-8"),
@@ -241,10 +274,51 @@ def push_to_dashboard(
         pass
 
 
-def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url: Optional[str]) -> None:
+def setup_mqtt(config: Dict[str, Any]) -> tuple[Optional[mqtt.Client], Optional[str]]:
+    """Create a non-blocking MQTT client from config.yaml (`mqtt: broker/port/topic`).
+
+    Returns (None, None) when no broker is configured, so the camera loop still runs.
+    Uses connect_async + loop_start: the broker may come up later and the client
+    reconnects by itself, without ever blocking the inference loop.
+    """
+    cfg = config.get("mqtt") or {}
+    broker = cfg.get("broker")
+    port = int(cfg.get("port") or 1883)
+    topic = cfg.get("topic") or "atlas/position"
+    if not broker:
+        print("[mqtt] No broker set in config.yaml (mqtt.broker) -> MQTT publishing disabled")
+        return None, None
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="atlas_uno_q_infer")
+    client.connect_async(broker, port, keepalive=60)
+    client.loop_start()
+    print(f"[mqtt] Publishing to {broker}:{port} on topic '{topic}'")
+    return client, topic
+
+
+def publish_mqtt(client: Optional[mqtt.Client], topic: Optional[str],
+                 best: Dict[str, Any], latency_ms: float) -> None:
+    """Publish coordinates + latency + fps. QoS 0 and skipped while disconnected, so an
+    unreachable broker can never queue messages in RAM on the 4 GB board."""
+    if client is None or topic is None or not client.is_connected():
+        return
+    fps = round(1000.0 / latency_ms, 1) if latency_ms > 0 else 0.0
+    payload = {
+        "lat": round(best["lat"], 6),
+        "lon": round(best["lon"], 6),
+        "latency_ms": round(latency_ms, 2),
+        "fps": fps,
+        **read_board_ram(),  # ram_used_mb / ram_total_mb / proc_rss_mb -> dashboard RAM block
+    }
+    client.publish(topic, json.dumps(payload), qos=0)
+
+
+def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url: Optional[str]) -> float:
+    """Print the prediction, push it to the dashboard, and return the full cycle latency (ms)."""
     best = result["matches"][0]
     ram = read_board_ram()
     total = capture_ms + result["prep_ms"] + result["infer_ms"] + result["match_ms"]
+    fps = 1000.0 / total if total > 0 else 0.0
     heading = f"{best['heading_deg']}°" if best["heading_deg"] is not None else "n/a"
     ram_str = (
         f" | RAM {ram['ram_used_mb']:.0f}/{ram['ram_total_mb']:.0f} MB ({ram['ram_pct']:.1f}%)"
@@ -254,7 +328,8 @@ def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url:
     print(
         f"[#{cycle:04d}] lat={best['lat']:.6f} lon={best['lon']:.6f} "
         f"score={best['score']:.3f} facing~{heading} id={best['id']} | "
-        f"capture {capture_ms:.0f} ms, infer {result['infer_ms']:.0f} ms, total {total:.0f} ms{ram_str}",
+        f"capture {capture_ms:.0f} ms, infer {result['infer_ms']:.0f} ms, "
+        f"total {total:.0f} ms ({fps:.1f} FPS){ram_str}",
         flush=True,
     )
     for rank, m in enumerate(result["matches"][1:], start=2):
@@ -268,9 +343,11 @@ def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url:
                 best["lon"],
                 ram=ram,
                 infer_ms=result["infer_ms"],
+                latency_ms=total,
             )
         except Exception as exc:  # dashboard down must never stop localization
             print(f"         [warn] dashboard push failed: {exc}")
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +355,11 @@ def report(cycle: int, result: Dict[str, Any], capture_ms: float, dashboard_url:
 # ---------------------------------------------------------------------------
 def main() -> int:
     p = argparse.ArgumentParser(description="Atlas AI — live ONNX Runtime camera localization loop")
-    p.add_argument("--model", type=Path, default=Path("eigenplaces_r101_int8.onnx"))
+    p.add_argument("video_flux", type=int, nargs="?", default=None,
+                   help="Camera index (/dev/videoN). Overrides --camera when given")
+    p.add_argument("--config", type=Path, default=Path("config.yaml"),
+                   help="YAML config (model + mqtt broker/port/topic). Looked up next to this script too")
+    p.add_argument("--model", type=Path, default=None, help="ONNX model (default: `model` key of config.yaml)")
     p.add_argument("--db", type=Path, default=Path("ntut_db.npz"))
     p.add_argument("--camera", type=int, default=0, help="OpenCV camera index (/dev/videoN)")
     p.add_argument("--image", type=Path, default=None, help="Run once on an image file instead of the camera")
@@ -292,52 +373,79 @@ def main() -> int:
     p.add_argument("--show", action="store_true", help="Show the captured frame (needs a display)")
     args = p.parse_args()
 
-    session = create_session(args.model, args.threads)
+    config = load_config(args.config)
+    model_path = resolve_local(args.model if args.model is not None
+                               else Path(config.get("model") or "eigenplaces_r101_int8.onnx"))
+    db_path = resolve_local(args.db)
+
+    session = create_session(model_path, args.threads)
     size = resolve_input_size(session, args.input_size)
-    db = load_database(args.db)
-    print(f"Model: {args.model.name} | input {size}x{size} | threads {args.threads}")
-    print(f"DB   : {db['n']} locations x {db['views']} views x {db['dim']}-D ({args.db})")
+    db = load_database(db_path)
+    print(f"Model: {model_path.name} | input {size}x{size} | threads {args.threads}")
+    print(f"DB   : {db['n']} locations x {db['views']} views x {db['dim']}-D ({db_path})")
 
     # Warm-up so the first real prediction is not penalized by allocation
     session.run(None, {session.get_inputs()[0].name: np.zeros((1, 3, size, size), dtype=np.float32)})
 
-    if args.image is not None:
-        frame = cv2.imread(str(args.image), cv2.IMREAD_COLOR)
-        if frame is None:
-            raise FileNotFoundError(f"Cannot read image: {args.image}")
-        report(1, predict(session, db, frame, size, args.top_k), 0.0, args.dashboard_url)
-        return 0
+    mqtt_client, topic = setup_mqtt(config)
 
-    cap = open_camera(args.camera)
-    print(f"Camera {args.camera} opened at "
-          f"{int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} — Ctrl+C to stop")
+    # Dashboard (HTTP): --dashboard-url wins, else `dashboard.url` from config.yaml
+    dashboard_url = args.dashboard_url or (config.get("dashboard") or {}).get("url")
+    if dashboard_url:
+        print(f"[dashboard] Pushing positions to {dashboard_url}")
 
-    cycle = 0
     try:
-        while True:
-            cycle_start = time.perf_counter()
+        if args.image is not None:
+            frame = cv2.imread(str(args.image), cv2.IMREAD_COLOR)
+            if frame is None:
+                raise FileNotFoundError(f"Cannot read image: {args.image}")
+            result = predict(session, db, frame, size, args.top_k)
+            latency_ms = report(1, result, 0.0, dashboard_url)
+            publish_mqtt(mqtt_client, topic, result["matches"][0], latency_ms)
+            return 0
 
-            frame = capture_fresh_frame(cap, args.flush)
-            capture_ms = (time.perf_counter() - cycle_start) * 1000.0
+        ##########################################################################
+        # Live camera flux -> ONNX prediction -> MQTT (lat, long, latency_ms, fps)
+        ##########################################################################
+        cam_index = args.video_flux if args.video_flux is not None else args.camera
+        cap = open_camera(cam_index)
+        print(f"Camera {cam_index} opened at "
+              f"{int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} — Ctrl+C to stop")
 
-            result = predict(session, db, frame, size, args.top_k)  # blocks until prediction is done
-            cycle += 1
-            report(cycle, result, capture_ms, args.dashboard_url)
+        cycle = 0
+        try:
+            while True:
+                cycle_start = time.perf_counter()
 
+                frame = capture_fresh_frame(cap, args.flush)
+                capture_ms = (time.perf_counter() - cycle_start) * 1000.0
+
+                result = predict(session, db, frame, size, args.top_k)  # blocks until prediction is done
+                cycle += 1
+                latency_ms = report(cycle, result, capture_ms, dashboard_url)
+                publish_mqtt(mqtt_client, topic, result["matches"][0], latency_ms)
+
+                if args.show:
+                    cv2.imshow("Atlas AI — last captured frame", frame)
+                    if cv2.waitKey(1) & 0xFF in (27, ord("q")):
+                        break
+
+                remaining = args.min_interval - (time.perf_counter() - cycle_start)
+                if remaining > 0:
+                    time.sleep(remaining)
+        except KeyboardInterrupt:
+            print("\nStopped.")
+        finally:
+            cap.release()
             if args.show:
-                cv2.imshow("Atlas AI — last captured frame", frame)
-                if cv2.waitKey(1) & 0xFF in (27, ord("q")):
-                    break
-
-            remaining = args.min_interval - (time.perf_counter() - cycle_start)
-            if remaining > 0:
-                time.sleep(remaining)
-    except KeyboardInterrupt:
-        print("\nStopped.")
+                cv2.destroyAllWindows()
+        ##########################################################################
+        ##########################################################################
+        ##########################################################################
     finally:
-        cap.release()
-        if args.show:
-            cv2.destroyAllWindows()
+        if mqtt_client is not None:
+            mqtt_client.loop_stop()
+            mqtt_client.disconnect()
     return 0
 
 
