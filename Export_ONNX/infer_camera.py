@@ -101,20 +101,54 @@ def resolve_input_size(session: ort.InferenceSession, fallback: int) -> int:
 
 
 def load_database(db_path: Path) -> Dict[str, Any]:
+    """Load either a 3-D multi-view DB `(N, V, D)` or a 2-D single-view DB `(N, D)`."""
     if not db_path.exists():
         raise FileNotFoundError(f"Reference database not found: {db_path} (run build_ntut_db.py first)")
     with np.load(db_path, allow_pickle=False) as data:
-        emb = data["embeddings"].astype(np.float32)  # (N, 4, D) stored as float16
+        emb = data["embeddings"].astype(np.float32)
         lats = data["lats"].astype(np.float64)
         lons = data["lons"].astype(np.float64)
         ids = data["ids"].astype(str)
-    if emb.ndim != 3:
-        raise ValueError(f"Unexpected embeddings shape {emb.shape}, expected (N, 4, D)")
-    n, views, dim = emb.shape
-    flat = emb.reshape(n * views, dim)
+        raw_headings = data["headings"].astype(np.float32) if "headings" in data.files else None
+
+    if emb.ndim == 3:
+        n, views, dim = emb.shape
+        flat = emb.reshape(n * views, dim)
+        if raw_headings is not None and raw_headings.shape == (n, views):
+            headings_2d: Optional[np.ndarray] = raw_headings
+        elif raw_headings is not None and raw_headings.shape == (views,):
+            headings_2d = np.broadcast_to(raw_headings[None, :], (n, views))
+        elif views == len(DB_HEADINGS):
+            headings_2d = np.broadcast_to(np.asarray(DB_HEADINGS, dtype=np.float32)[None, :], (n, views))
+        else:
+            headings_2d = None
+    elif emb.ndim == 2:
+        n, dim = emb.shape
+        views = 1
+        flat = emb
+        if raw_headings is not None and raw_headings.shape == (n,):
+            headings_2d = raw_headings[:, None]
+        else:
+            headings_2d = None
+    else:
+        raise ValueError(f"Unexpected embeddings shape {emb.shape}, expected (N, D) or (N, V, D)")
+
+    if len(lats) != n or len(lons) != n or len(ids) != n:
+        raise ValueError(
+            f"DB length mismatch: embeddings has N={n}, but lats={len(lats)}, lons={len(lons)}, ids={len(ids)}"
+        )
+
     flat /= np.linalg.norm(flat, axis=1, keepdims=True) + 1e-12  # re-normalize after float16 cast
-    return {"flat": np.ascontiguousarray(flat), "n": n, "views": views, "dim": dim,
-            "lats": lats, "lons": lons, "ids": ids}
+    return {
+        "flat": np.ascontiguousarray(flat),
+        "n": n,
+        "views": views,
+        "dim": dim,
+        "lats": lats,
+        "lons": lons,
+        "ids": ids,
+        "headings_2d": headings_2d,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -152,15 +186,21 @@ def predict(session: ort.InferenceSession, db: Dict[str, Any], frame_bgr: np.nda
     order = np.argsort(-best_score)[: min(top_k, db["n"])]
     t3 = time.perf_counter()
 
+    headings_2d = db.get("headings_2d")
     matches: List[Dict[str, Any]] = []
     for idx in order:
         view = int(best_view[idx])
+        heading_deg = (
+            int(round(float(headings_2d[idx, view]))) % 360
+            if headings_2d is not None
+            else None
+        )
         matches.append({
             "id": str(db["ids"][idx]),
             "lat": float(db["lats"][idx]),
             "lon": float(db["lons"][idx]),
             "score": float(best_score[idx]),
-            "heading_deg": DB_HEADINGS[view] if view < len(DB_HEADINGS) else None,
+            "heading_deg": heading_deg,
         })
 
     return {
@@ -360,7 +400,7 @@ def main() -> int:
     p.add_argument("--config", type=Path, default=Path("config.yaml"),
                    help="YAML config (model + mqtt broker/port/topic). Looked up next to this script too")
     p.add_argument("--model", type=Path, default=None, help="ONNX model (default: `model` key of config.yaml)")
-    p.add_argument("--db", type=Path, default=Path("ntut_db.npz"))
+    p.add_argument("--db", type=Path, default=Path("ntut_two_streets_dense_db.npz"))
     p.add_argument("--camera", type=int, default=0, help="OpenCV camera index (/dev/videoN)")
     p.add_argument("--image", type=Path, default=None, help="Run once on an image file instead of the camera")
     p.add_argument("--input-size", type=int, default=512, help="Fallback if the ONNX input H/W is dynamic")
